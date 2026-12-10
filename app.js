@@ -104,6 +104,17 @@ function ligaInicio() {
   });
 }
 
+/* ---------- técnicas avançadas ---------- */
+const TECNICAS = [
+  ['drop', 'Drop-set', 'Faça a série até perto da falha, reduza a carga em 20 a 30% e continue sem descanso, por 1 ou 2 reduções.'],
+  ['bi', 'Bi-set', 'Faça este exercício e o próximo seguidos, sem descanso entre eles. Descanse só depois do par.'],
+  ['rest', 'Rest-pause', 'Faça a série até perto da falha, descanse 15 a 20 segundos e faça mais repetições com a mesma carga. Repita 2 vezes.'],
+  ['cluster', 'Cluster', 'Divida a série em blocos de 2 a 3 repetições, com 10 a 15 segundos de pausa entre eles, usando carga mais alta.'],
+  ['neg', 'Negativa lenta', 'Suba em 1 segundo e desça em 3 a 4 segundos, controlando o peso na fase de descida.'],
+];
+const TEC = Object.fromEntries(TECNICAS.map(t => [t[0], t]));
+const opcTec = sel => `<option value="">Sem técnica</option>` + TECNICAS.map(t => `<option value="${t[0]}" ${sel === t[0] ? 'selected' : ''}>${t[1]}</option>`).join('');
+
 /* ---------- biblioteca e modelos ---------- */
 const CAT = new Map(CATALOGO.map(c => [c.id, c]));
 const NOMEGRUPO = Object.fromEntries(GRUPOS);
@@ -155,11 +166,13 @@ function abreDemo(id, adicionar) {
   const add = adicionar ? `<div class="cartao" style="margin-top:8px"><b>Adicionar a uma ficha</b>
       <div class="campo"><select id="mf" aria-label="Ficha">${db.fichas.map(f => `<option value="${f.id}">${esc(f.nome)}</option>`).join('')}<option value="novo">Nova ficha</option></select><label for="mf">Ficha</label></div>
       <div class="linha">${campo('ms', 'Séries', '3', 'inputmode="numeric"')}${campo('mr', 'Reps', '10')}${campo('md', 'Desc. (s)', '60', 'inputmode="numeric"')}</div>
+      <div class="campo"><select id="mt" aria-label="Técnica">${opcTec('')}</select><label for="mt">Técnica avançada</label></div>
       <button type="button" class="btn" id="mAdd">Adicionar exercício</button></div>` : '';
   m.innerHTML = `<div class="folha"><div class="linha"><h3 class="cresce">${esc(c.n)}</h3><button type="button" class="btn texto" id="mFecha" aria-label="Fechar">Fechar</button></div>
     <div class="apagado">${esc(NOMEGRUPO[c.g])} · ${esc(c.e)}</div>
+    <div class="loop" role="img" aria-label="Movimento: ${esc(c.n)}"><img src="img/${esc(c.id)}/0.jpg" alt=""><img class="b" src="img/${esc(c.id)}/1.jpg" alt=""></div>
     <div class="fotos"><img src="img/${esc(c.id)}/0.jpg" alt="Posição inicial: ${esc(c.n)}"><img src="img/${esc(c.id)}/1.jpg" alt="Posição final: ${esc(c.n)}"></div>
-    <div class="apagado" style="font-size:13px">Esquerda: início. Direita: fim do movimento.</div>
+    <div class="apagado" style="font-size:13px">As duas posições se alternam: início e fim do movimento.</div>
     <ol class="passos-ex">${c.p.map(p => `<li>${esc(p)}</li>`).join('')}</ol>
     <div class="apagado" style="font-size:14px">Comece com carga leve, mantenha a postura e pare se sentir dor.</div>${add}</div>`;
   document.body.appendChild(m);
@@ -170,9 +183,37 @@ function abreDemo(id, adicionar) {
     if (!Number.isFinite(s) || !Number.isFinite(d)) return avisar('Informe séries e descanso.');
     let f = db.fichas.find(x => String(x.id) === sv);
     if (!f) { f = { id: novoId(), nome: 'Ficha ' + (db.fichas.length + 1), itens: [] }; db.fichas.push(f); }
-    f.itens.push({ id: novoId(), cat: c.id, nome: c.n, nota: '', series: Math.min(20, Math.max(1, s)), reps: $('#mr').value.trim() || '10', descanso: Math.min(600, Math.max(0, d)) });
+    f.itens.push({ id: novoId(), cat: c.id, tec: $('#mt').value, nome: c.n, nota: '', series: Math.min(20, Math.max(1, s)), reps: $('#mr').value.trim() || '10', descanso: Math.min(600, Math.max(0, d)) });
     salva(); fechaDemo(); avisar(`${c.n} adicionado a ${f.nome}.`);
   };
+}
+function abreTroca(f, base, item) {
+  const e = treino.ex[base.id];
+  if (e && e.ids.some(x => x > 0)) return avisar('Desfaça as séries marcadas antes de trocar o exercício.');
+  fechaDemo();
+  let g = (CAT.get(item.cat) || {}).g || 'peito';
+  const m = document.createElement('div'); m.id = 'modal'; m.setAttribute('role', 'dialog'); m.setAttribute('aria-modal', 'true'); m.setAttribute('aria-label', 'Trocar exercício');
+  const lista = () => CATALOGO.filter(c => c.g === g && c.id !== item.cat).map(c => `<button type="button" class="ex-card" data-troca="${esc(c.id)}">${fotos(c.id)}<span><b>${esc(c.n)}</b><small>${esc(c.e)}</small></span></button>`).join('');
+  const pinta = () => {
+    m.querySelectorAll('[data-tg]').forEach(b => b.setAttribute('aria-pressed', b.dataset.tg === g));
+    $('#listaTroca').innerHTML = lista();
+    m.querySelectorAll('[data-troca]').forEach(b => b.onclick = () => {
+      const c = CAT.get(b.dataset.troca);
+      treino.troca = treino.troca || {}; treino.troca[base.id] = c.id; delete treino.ex[base.id];
+      if ($('#tFicha').checked) { base.cat = c.id; base.nome = c.n; salva(); }
+      salvaTreino(); fechaDemo(); render(); avisar(`Trocado por ${c.n}.`);
+    });
+  };
+  m.innerHTML = `<div class="folha"><div class="linha"><h3 class="cresce">Trocar ${esc(item.nome)}</h3><button type="button" class="btn texto" id="mFecha">Fechar</button></div>
+    <div class="apagado">Escolha outro exercício do mesmo músculo ou de outro grupo. Por padrão a troca vale só para este treino.</div>
+    <div class="chips" role="group" aria-label="Grupo muscular">${GRUPOS.map(([k, n]) => `<button type="button" class="chip" data-tg="${k}" aria-pressed="false">${esc(n)}</button>`).join('')}</div>
+    <label class="marca"><input type="checkbox" id="tFicha"> Trocar também na ficha</label>
+    <div class="lista-ex" id="listaTroca"></div></div>`;
+  document.body.appendChild(m);
+  m.onclick = ev => { if (ev.target === m) fechaDemo(); };
+  $('#mFecha').onclick = fechaDemo;
+  m.querySelectorAll('[data-tg]').forEach(b => b.onclick = () => { g = b.dataset.tg; pinta(); });
+  pinta();
 }
 function fechaDemo() { const m = $('#modal'); if (m) m.remove(); }
 document.addEventListener('keydown', e => { if (e.key === 'Escape') fechaDemo(); });
@@ -187,8 +228,9 @@ function telaFichas() {
     db.fichas.map(f => `<section class="cartao" aria-label="${esc(f.nome)}">
       <div class="linha"><b class="cresce" style="font-size:20px">${esc(f.nome)}</b>
         <button type="button" class="btn perigo" data-exf="${f.id}">${confirmaExcluir === f.id ? 'Confirmar exclusão' : 'Excluir'}</button></div>
-      ${f.itens.map(i => `<div class="linha"><span class="cresce">${esc(i.nome)} — ${i.series}×${esc(i.reps)}, ${i.descanso}s${i.nota ? `<br><small class="apagado">${esc(i.nota)}</small>` : ''}</span>${i.cat ? `<button type="button" class="btn texto" data-demo="${esc(i.cat)}">Como fazer</button>` : ''}<button type="button" class="btn texto" data-exi="${f.id}:${i.id}" aria-label="Remover ${esc(i.nome)}">✕</button></div>`).join('')}
+      ${f.itens.map(i => `<div class="linha"><span class="cresce">${esc(i.nome)} — ${i.series}×${esc(i.reps)}, ${i.descanso}s${i.nota ? `<br><small class="apagado">${esc(i.nota)}</small>` : ''}<br><select class="mini" data-tec="${f.id}:${i.id}" aria-label="Técnica de ${esc(i.nome)}">${opcTec(i.tec)}</select></span>${i.cat ? `<button type="button" class="btn texto" data-demo="${esc(i.cat)}">Como fazer</button>` : ''}<button type="button" class="btn texto" data-exi="${f.id}:${i.id}" aria-label="Remover ${esc(i.nome)}">✕</button></div>`).join('')}
       ${campo('t' + f.id, 'Nota do exercício (opcional)')}
+      <div class="campo"><select id="te${f.id}" aria-label="Técnica">${opcTec('')}</select><label for="te${f.id}">Técnica avançada</label></div>
       ${campo('n' + f.id, 'Exercício', '', `enterkeyhint="done" data-enter="[data-add='${f.id}']"`)}
       <div class="linha">${campo('s' + f.id, 'Séries', '3', 'inputmode="numeric"')}${campo('r' + f.id, 'Reps', '10')}${campo('d' + f.id, 'Desc. (s)', '60', 'inputmode="numeric"')}</div>
       <button type="button" class="btn" data-add="${f.id}">Adicionar exercício</button>
@@ -212,6 +254,10 @@ function ligaFichas() {
     const [fi, ii] = b.dataset.exi.split(':').map(Number); const f = db.fichas.find(x => x.id === fi);
     f.itens = f.itens.filter(i => i.id !== ii); salva(); render();
   });
+  document.querySelectorAll('[data-tec]').forEach(sel => sel.onchange = () => {
+    const [fi, ii] = sel.dataset.tec.split(':').map(Number);
+    db.fichas.find(x => x.id === fi).itens.find(x => x.id === ii).tec = sel.value; salva();
+  });
   document.querySelectorAll('[data-prog]').forEach(b => b.onclick = () => {
     const id = +b.dataset.prog, f = db.fichas.find(x => x.id === id);
     const sem = parseInt($('#ps' + id).value, 10) || 0, passo = num($('#pk' + id).value) ?? 0;
@@ -223,29 +269,42 @@ function ligaFichas() {
     const id = +b.dataset.add, f = db.fichas.find(x => x.id === id);
     const nome = $('#n' + id).value.trim(), s = parseInt($('#s' + id).value, 10), d = parseInt($('#d' + id).value, 10);
     if (!nome || !Number.isFinite(s) || !Number.isFinite(d)) return avisar('Preencha exercício, séries e descanso.');
-    f.itens.push({ id: novoId(), nota: $('#t' + id).value.trim(), nome, series: Math.min(20, Math.max(1, s)), reps: $('#r' + id).value.trim() || '10', descanso: Math.min(600, Math.max(0, d)) });
+    f.itens.push({ id: novoId(), tec: $('#te' + id).value, nota: $('#t' + id).value.trim(), nome, series: Math.min(20, Math.max(1, s)), reps: $('#r' + id).value.trim() || '10', descanso: Math.min(600, Math.max(0, d)) });
     salva(); render();
   });
 }
 
 /* ---------- treino ---------- */
+// Troca "só hoje": o item da ficha continua o mesmo; o treino usa o exercício escolhido no lugar dele.
+function efetivo(base) {
+  const c = treino.troca && CAT.get(treino.troca[base.id]);
+  return c ? { ...base, cat: c.id, nome: c.n } : base;
+}
+function sessaoAnterior(ex) { // séries do último dia (antes de hoje) em que o exercício foi feito
+  const l = db.series.filter(x => norm(x.ex) === norm(ex) && x.dia < hoje());
+  if (!l.length) return [];
+  const d = Math.max(...l.map(x => x.dia));
+  return l.filter(x => x.dia === d);
+}
 function exAtual(f) {
-  const item = f.itens[treino.idx];
-  if (!item) return null;
-  if (!treino.ex[item.id]) {
+  const base = f.itens[treino.idx];
+  if (!base) return null;
+  const item = efetivo(base);
+  if (!treino.ex[base.id]) {
     const u = ultima(item.nome), pr = progresso(f);
     const sobe = u && pr && pr.ativo && pr.passo && u.dia < pr.inicioSemana ? pr.passo : 0;
-    treino.ex[item.id] = {
+    treino.ex[base.id] = {
       c: Array(item.series).fill(u ? fmt(Math.min(1000, u.carga + sobe)) : ''),
       r: Array(item.series).fill(u ? String(u.reps) : (parseInt(item.reps, 10) ? String(parseInt(item.reps, 10)) : '')),
       ids: Array(item.series).fill(0), rec: Array(item.series).fill(0), tentou: Array(item.series).fill(0),
     };
   }
-  return { item, e: treino.ex[item.id], u: ultima(item.nome) };
+  return { item, base, e: treino.ex[base.id], u: ultima(item.nome) };
 }
 function telaTreino(f) {
   if (!f.itens.length) return `<div class="resumo"><h2>Ficha vazia</h2><div class="apagado">Adicione exercícios na aba Fichas.</div><button type="button" class="btn" id="vazia">Voltar ao início</button></div>`;
   const { item, e, u } = exAtual(f);
+  const ant = sessaoAnterior(item.nome);
   const prox = e.ids.indexOf(0), total = f.itens.length, ultimo = treino.idx + 1 === total, pr = progresso(f);
   const nrec = e.rec.map((v, i) => v ? num(e.c[i]) : null).filter(v => v !== null);
   const hist = u ? `<div class="hist">Última <b>${fmt(u.carga)}&nbsp;kg&nbsp;×&nbsp;${u.reps}</b> &nbsp; Recorde <b>${fmt(u.recorde)}&nbsp;kg</b></div>` : '<div class="hist" style="color:var(--brasa)">Primeira vez neste exercício</div>';
@@ -255,14 +314,15 @@ function telaTreino(f) {
     const cls = feita ? (e.rec[s] ? 'feita recorde' : 'feita') : (s === prox ? 'proxima' : '');
     return `<div class="serie">${s === prox ? `<div class="passos"><button type="button" class="btn contorno" data-passo="-2.5">−2,5 kg</button><button type="button" class="btn contorno" data-passo="2.5">+2,5 kg</button></div>` : ''}
       <div class="linha"><span class="num">${s + 1}</span>
-        <div class="k">${campo('c' + s, 'kg', e.c[s], `inputmode="decimal" data-c="${s}" ${feita ? 'disabled' : ''}`, ek ? 'erro' : '')}</div>
+        <div class="k">${campo('c' + s, ant[s] ? `kg · antes ${fmt(ant[s].carga)}×${ant[s].reps}` : 'kg', e.c[s], `inputmode="decimal" data-c="${s}" ${feita ? 'disabled' : ''}`, ek ? 'erro' : '')}</div>
         <div class="r">${campo('r' + s, 'reps', e.r[s], `inputmode="numeric" data-r="${s}" ${feita ? 'disabled' : ''}`, er ? 'erro' : '')}</div>
         <button type="button" class="ok ${cls}" data-ok="${s}" aria-label="${feita ? 'Desfazer série ' : 'Marcar série '}${s + 1}${feita ? '' : ' como feita'}">${feita ? '✓' : 'OK'}</button></div></div>`;
   }).join('') : '';
   return `<div class="treino">
     <div class="cab"><div class="topo"><span>Exercício ${treino.idx + 1} de ${total}</span><button type="button" class="btn texto" id="sair">Sair</button></div>
       <h2>${esc(item.nome)}</h2><div class="apagado" style="font-weight:500">Meta: ${item.series}×${esc(item.reps)} · descanso ${item.descanso}s</div>${hist}
-      ${item.cat ? '<button type="button" class="btn texto" id="demo" style="align-self:flex-start;padding:0;min-height:36px">Como fazer este exercício</button>' : ''}
+      <div class="linha" style="gap:20px">${item.cat ? '<button type="button" class="btn texto" id="demo" style="padding:0;min-height:36px">Como fazer</button>' : ''}<button type="button" class="btn texto" id="troca" style="padding:0;min-height:36px">Trocar exercício</button></div>
+      ${item.tec && TEC[item.tec] ? `<div class="tec"><b>${TEC[item.tec][1]}.</b> ${esc(TEC[item.tec][2])}</div>` : ''}
       ${pr ? `<div class="apagado">${pr.ativo ? `Semana ${pr.sem} de ${pr.total}${pr.passo ? ` · +${fmt(pr.passo)} kg por semana` : ''}` : 'Programa concluído'}</div>` : ''}
       ${item.nota ? `<div class="nota">${esc(item.nota)}</div>` : ''}
       ${nrec.length ? `<div class="rec">Novo recorde&nbsp;${fmt(Math.max(...nrec))}&nbsp;kg</div>` : ''}</div>
@@ -272,7 +332,7 @@ function telaTreino(f) {
 }
 function ligaTreino(f) {
   if ($('#vazia')) return $('#vazia').onclick = () => { limpaTreino(); render(); };
-  const { item, e } = exAtual(f);
+  const { item, base, e } = exAtual(f);
   const lista = $('#lista'), prox = e.ids.indexOf(0);
   if (prox >= 0) { const alvo = lista.children[prox]; if (alvo) lista.scrollTop = Math.max(0, alvo.offsetTop - lista.clientHeight + alvo.offsetHeight + 8); }
   document.querySelectorAll('[data-c]').forEach(i => i.oninput = () => { e.c[+i.dataset.c] = i.value; salvaTreino(); });
@@ -283,6 +343,7 @@ function ligaTreino(f) {
   });
   document.querySelectorAll('[data-ok]').forEach(b => b.onclick = () => marca(f, item, e, +b.dataset.ok));
   if ($('#demo')) $('#demo').onclick = () => abreDemo(item.cat, false);
+  $('#troca').onclick = () => abreTroca(f, base, item);
   $('#sair').onclick = () => avisar('Sair do treino? As séries marcadas ficam salvas.', 'Sair', () => { limpaTreino(); render(); });
   $('#proximo').onclick = () => {
     const faltam = e.ids.filter(x => x === 0).length;
