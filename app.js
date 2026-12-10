@@ -321,7 +321,7 @@ function telaTreino(f) {
   return `<div class="treino">
     <div class="cab"><div class="topo"><span>Exercício ${treino.idx + 1} de ${total}</span><button type="button" class="btn texto" id="sair">Sair</button></div>
       <h2>${esc(item.nome)}</h2><div class="apagado" style="font-weight:500">Meta: ${item.series}×${esc(item.reps)} · descanso ${item.descanso}s</div>${hist}
-      <div class="linha" style="gap:20px">${item.cat ? '<button type="button" class="btn texto" id="demo" style="padding:0;min-height:36px">Como fazer</button>' : ''}<button type="button" class="btn texto" id="troca" style="padding:0;min-height:36px">Trocar exercício</button></div>
+      <div class="linha" style="gap:20px">${item.cat ? '<button type="button" class="btn texto" id="demo" style="padding:0;min-height:36px">Como fazer</button>' : ''}<button type="button" class="btn texto" id="troca" style="padding:0;min-height:36px">Trocar exercício</button><button type="button" class="btn texto" id="evo" style="padding:0;min-height:36px">Evolução</button></div>
       ${item.tec && TEC[item.tec] ? `<div class="tec"><b>${TEC[item.tec][1]}.</b> ${esc(TEC[item.tec][2])}</div>` : ''}
       ${pr ? `<div class="apagado">${pr.ativo ? `Semana ${pr.sem} de ${pr.total}${pr.passo ? ` · +${fmt(pr.passo)} kg por semana` : ''}` : 'Programa concluído'}</div>` : ''}
       ${item.nota ? `<div class="nota">${esc(item.nota)}</div>` : ''}
@@ -344,6 +344,7 @@ function ligaTreino(f) {
   document.querySelectorAll('[data-ok]').forEach(b => b.onclick = () => marca(f, item, e, +b.dataset.ok));
   if ($('#demo')) $('#demo').onclick = () => abreDemo(item.cat, false);
   $('#troca').onclick = () => abreTroca(f, base, item);
+  $('#evo').onclick = () => abreEvolucao(item.nome);
   $('#sair').onclick = () => avisar('Sair do treino? As séries marcadas ficam salvas.', 'Sair', () => { limpaTreino(); render(); });
   $('#proximo').onclick = () => {
     const faltam = e.ids.filter(x => x === 0).length;
@@ -422,6 +423,54 @@ function comparacao() {
 }
 function ligaResumo() { $('#volta').onclick = () => { limpaTreino(); render(); }; }
 
+/* ---------- evolução por exercício ---------- */
+function evolucao(nome) {
+  const por = new Map();
+  for (const x of db.series) if (norm(x.ex) === norm(nome)) {
+    const p = por.get(x.dia) || { dia: x.dia, carga: 0, reps: 0 };
+    if (x.carga > p.carga || (x.carga === p.carga && x.reps > p.reps)) { p.carga = x.carga; p.reps = x.reps; }
+    por.set(x.dia, p);
+  }
+  const pts = [...por.values()].sort((a, b) => a.dia - b.dia);
+  let max = -1; for (const p of pts) { p.rec = p.carga > max; if (p.rec) max = p.carga; }
+  return pts;
+}
+// Melhor série de cada dia; ponto laranja = dia em que bateu recorde (só laranja quando é recorde)
+function graficoEx(nome) {
+  const p = evolucao(nome);
+  if (p.length < 2) return `<div class="apagado">${p.length ? 'Só há um dia registrado. ' : 'Nenhuma série registrada. '}O gráfico aparece com 2 ou mais dias de treino deste exercício.</div>`;
+  const W = 600, H = 240, ml = 44, mr = 16, mt = 16, mb = 30;
+  let lo = Math.min(...p.map(x => x.carga)), hi = Math.max(...p.map(x => x.carga));
+  if (hi === lo) { lo -= 1; hi += 1; }
+  const d0 = p[0].dia, d1 = p[p.length - 1].dia, span = Math.max(1, d1 - d0);
+  const X = d => ml + (W - ml - mr) * (d - d0) / span, Y = c => H - mb - (H - mt - mb) * (c - lo) / (hi - lo);
+  const pts = p.map(x => [X(x.dia), Y(x.carga)]);
+  const ganho = p[p.length - 1].carga - p[0].carga, rec = Math.max(...p.map(x => x.carga));
+  return `<svg class="grafico" viewBox="0 0 ${W} ${H}" role="img" aria-label="Evolução de ${esc(nome)}: de ${fmt(p[0].carga)} a ${fmt(p[p.length - 1].carga)} kg em ${p.length} dias de treino">
+    <line x1="${ml}" y1="${Y(hi)}" x2="${W - mr}" y2="${Y(hi)}" stroke="#2A2A2A"/><line x1="${ml}" y1="${Y(lo)}" x2="${W - mr}" y2="${Y(lo)}" stroke="#2A2A2A"/>
+    <polyline fill="none" stroke="#F4F5F7" stroke-width="2.5" stroke-linejoin="round" points="${pts.map(q => q.join(',')).join(' ')}"/>
+    ${p.map((x, i) => `<circle cx="${pts[i][0]}" cy="${pts[i][1]}" r="${x.rec ? 6 : 4}" fill="${x.rec ? '#FF5722' : '#9B9B9B'}"/>`).join('')}
+    <text x="4" y="${Y(hi) + 5}" fill="#9B9B9B" font-size="14">${fmt(hi)}</text><text x="4" y="${Y(lo) + 5}" fill="#9B9B9B" font-size="14">${fmt(lo)}</text>
+    <text x="${ml}" y="${H - 6}" fill="#9B9B9B" font-size="14">${dataBR(d0).slice(0, 5)}</text><text x="${W - mr}" y="${H - 6}" fill="#9B9B9B" font-size="14" text-anchor="end">${dataBR(d1).slice(0, 5)}</text></svg>
+    <div class="apagado">Melhor série de cada dia, em kg. Ponto laranja: novo recorde.</div>
+    <div class="linha" style="justify-content:space-around;text-align:center"><div><b class="n">${fmt(rec)} kg</b><br>recorde</div><div><b class="n">${ganho > 0 ? '+' : ganho < 0 ? '−' : ''}${fmt(Math.abs(ganho))} kg</b><br>desde o início</div><div><b class="n">${p.length}</b><br>dias de treino</div></div>`;
+}
+let evoSel = '';
+function blocoEvolucao() {
+  const nomes = [...new Map(db.series.map(x => [norm(x.ex), x.ex])).values()].sort((a, b) => a.localeCompare(b, 'pt-BR'));
+  if (!nomes.length) return '<h2 style="margin-top:12px">Evolução</h2><div class="apagado">Quando você registrar séries, a evolução de cada exercício aparece aqui.</div>';
+  if (!nomes.some(n => norm(n) === norm(evoSel))) evoSel = nomes[0];
+  return `<h2 style="margin-top:12px">Evolução</h2><div class="campo"><select id="evoSel" aria-label="Exercício">${nomes.map(n => `<option value="${esc(n)}" ${norm(n) === norm(evoSel) ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select><label for="evoSel">Exercício</label></div><div id="evoGraf">${graficoEx(evoSel)}</div>`;
+}
+function abreEvolucao(nome) {
+  fechaDemo();
+  const m = document.createElement('div'); m.id = 'modal'; m.setAttribute('role', 'dialog'); m.setAttribute('aria-modal', 'true'); m.setAttribute('aria-label', 'Evolução');
+  m.innerHTML = `<div class="folha"><div class="linha"><h3 class="cresce">Evolução: ${esc(nome)}</h3><button type="button" class="btn texto" id="mFecha">Fechar</button></div>${graficoEx(nome)}</div>`;
+  document.body.appendChild(m);
+  m.onclick = e => { if (e.target === m) fechaDemo(); };
+  $('#mFecha').onclick = fechaDemo; $('#mFecha').focus();
+}
+
 /* ---------- medidas ---------- */
 function grafico() {
   const p = db.medidas.filter(m => m.peso != null).sort((a, b) => a.dia - b.dia);
@@ -438,9 +487,10 @@ function telaMedidas() {
   const ms = db.medidas.slice().sort((a, b) => b.dia - a.dia || b.id - a.id);
   return `<h2>Medidas</h2><div class="cartao"><div class="linha">${campo('mp', 'Peso (kg)', '', 'inputmode="decimal" data-enter="#salvaM"')}${campo('mg', 'Gordura (%)', '', 'inputmode="decimal" data-enter="#salvaM"')}${campo('mc', 'Cintura (cm)', '', 'inputmode="decimal" data-enter="#salvaM" enterkeyhint="done"')}</div>
     <button type="button" class="btn" id="salvaM">Salvar medidas de hoje</button></div>${grafico()}
-    <ul class="pontos">${ms.map(m => `<li><span class="cresce">${dataBR(m.dia)} — ${[m.peso != null ? fmt(m.peso) + ' kg' : '', m.gordura != null ? fmt(m.gordura) + '%' : '', m.cintura != null ? fmt(m.cintura) + ' cm' : ''].filter(Boolean).join(' · ')}</span><button type="button" class="btn texto" data-exm="${m.id}" aria-label="Apagar medida de ${dataBR(m.dia)}">✕</button></li>`).join('')}</ul>`;
+    <ul class="pontos">${ms.map(m => `<li><span class="cresce">${dataBR(m.dia)} — ${[m.peso != null ? fmt(m.peso) + ' kg' : '', m.gordura != null ? fmt(m.gordura) + '%' : '', m.cintura != null ? fmt(m.cintura) + ' cm' : ''].filter(Boolean).join(' · ')}</span><button type="button" class="btn texto" data-exm="${m.id}" aria-label="Apagar medida de ${dataBR(m.dia)}">✕</button></li>`).join('')}</ul>${blocoEvolucao()}`;
 }
 function ligaMedidas() {
+  if ($('#evoSel')) $('#evoSel').onchange = e => { evoSel = e.target.value; $('#evoGraf').innerHTML = graficoEx(evoSel); };
   $('#salvaM').onclick = () => {
     const p = num($('#mp').value), g = num($('#mg').value), c = num($('#mc').value);
     if (p === null && g === null && c === null) return avisar('Informe ao menos uma medida.');
