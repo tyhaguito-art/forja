@@ -236,13 +236,16 @@ function telaFichas() {
       <button type="button" class="btn" data-add="${f.id}">Adicionar exercício</button>
       <div class="apagado" style="margin-top:6px">${progresso(f) ? (progresso(f).ativo ? `Programa: semana ${progresso(f).sem} de ${progresso(f).total}` : 'Programa concluído') : 'Sem programa de semanas'}</div>
       <div class="linha">${campo('ps' + f.id, 'Semanas', f.prog ? f.prog.semanas : '', 'inputmode="numeric"')}${campo('pk' + f.id, '+kg por semana', f.prog ? fmt(f.prog.passo || 0) : '', 'inputmode="decimal"')}</div>
-      <button type="button" class="btn ferro" data-prog="${f.id}">Salvar programa (começa hoje)</button></section>`).join('');
+      <button type="button" class="btn ferro" data-prog="${f.id}">Salvar programa (começa hoje)</button></section>`).join('') + blocoBackup();
 }
 function ligaFichas() {
   if (sub === 'bib') return ligaBib();
   if (sub === 'mod') return ligaMod();
   $('#bBib').onclick = () => { sub = 'bib'; render(); };
   $('#bMod').onclick = () => { sub = 'mod'; render(); };
+  $('#bExp').onclick = exportaBackup;
+  $('#bImp').onclick = () => $('#arq').click();
+  $('#arq').onchange = e => { importaBackup(e.target.files[0]); e.target.value = ''; };
   document.querySelectorAll('[data-demo]').forEach(b => b.onclick = () => abreDemo(b.dataset.demo, false));
   $('#criar').onclick = () => { const n = $('#nova').value.trim(); if (n) { db.fichas.push({ id: novoId(), nome: n, itens: [] }); salva(); render(); } };
   document.querySelectorAll('[data-exf]').forEach(b => b.onclick = () => {
@@ -422,6 +425,65 @@ function comparacao() {
     <div class="vol2">${sinal}${Math.abs(Math.round(dif)).toLocaleString('pt-BR')} kg${pct === null ? '' : ` (${sinal}${Math.abs(pct)}%)`}</div>`;
 }
 function ligaResumo() { $('#volta').onclick = () => { limpaTreino(); render(); }; }
+
+/* ---------- backup ---------- */
+const ultimoBackup = () => { const d = localStorage.getItem('forja_backup'); return d ? dataBR(+d) : null; };
+function blocoBackup() {
+  const ub = ultimoBackup();
+  return `<section class="cartao" style="margin-top:8px"><b style="font-size:20px">Backup dos dados</b>
+    <div class="apagado">Seus treinos ficam só neste aparelho. Se você limpar o navegador, trocar de celular ou apagar o app, eles se perdem. Exporte um arquivo de vez em quando e guarde em um lugar seguro.</div>
+    <div class="apagado">${ub ? 'Último backup: ' + ub : 'Você ainda não fez backup.'}</div>
+    <button type="button" class="btn" id="bExp">Exportar backup</button>
+    <button type="button" class="btn ferro" id="bImp">Importar backup</button><input type="file" id="arq" accept=".json,application/json" hidden></section>`;
+}
+async function exportaBackup() {
+  const hojeStr = new Date().toLocaleDateString('sv-SE'); // AAAA-MM-DD
+  const nome = `forja-backup-${hojeStr}.json`;
+  const arq = new File([JSON.stringify({ app: 'forja', versao: 1, gerado: new Date().toISOString(), dados: db })], nome, { type: 'application/json' });
+  const baixa = () => { const a = document.createElement('a'); a.href = URL.createObjectURL(arq); a.download = nome; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); };
+  try {
+    // celular: abre a folha de compartilhar (Salvar em Arquivos, Drive, WhatsApp...); se não der, baixa o arquivo
+    if (navigator.canShare && navigator.canShare({ files: [arq] })) { try { await navigator.share({ files: [arq], title: 'Backup Forja' }); } catch (e) { if (e && e.name === 'AbortError') return; baixa(); } }
+    else baixa();
+  } catch (e) { return avisar('Não foi possível exportar: ' + (e.message || e)); }
+  localStorage.setItem('forja_backup', String(hoje()));
+  avisar('Backup exportado: ' + nome);
+  render();
+}
+function limpaBackup(o) {
+  if (!o || o.app !== 'forja' || !o.dados) throw new Error('este arquivo não é um backup do Forja');
+  const d = o.dados, arr = x => Array.isArray(x) ? x : [];
+  const n = v => typeof v === 'number' && Number.isFinite(v);
+  const out = { fichas: [], series: [], medidas: [], treinos: [], macros: {}, prox: 1 };
+  for (const f of arr(d.fichas)) {
+    if (!f || typeof f.nome !== 'string' || !n(f.id)) continue;
+    out.fichas.push({ id: f.id, nome: f.nome.slice(0, 80), prog: f.prog && n(f.prog.semanas) && n(f.prog.inicio) ? { semanas: f.prog.semanas, passo: n(f.prog.passo) ? f.prog.passo : 0, inicio: f.prog.inicio } : null,
+      itens: arr(f.itens).filter(i => i && typeof i.nome === 'string' && n(i.id) && n(i.series) && n(i.descanso)).map(i => ({ id: i.id, nome: i.nome.slice(0, 120), series: Math.min(20, Math.max(1, i.series)), reps: String(i.reps ?? '10').slice(0, 20), descanso: Math.min(600, Math.max(0, i.descanso)), nota: typeof i.nota === 'string' ? i.nota.slice(0, 300) : '', cat: typeof i.cat === 'string' && CAT.has(i.cat) ? i.cat : undefined, tec: typeof i.tec === 'string' && TEC[i.tec] ? i.tec : '' })) });
+  }
+  out.series = arr(d.series).filter(x => x && n(x.id) && n(x.dia) && typeof x.ex === 'string' && n(x.carga) && x.carga >= 0 && x.carga <= 1000 && n(x.reps) && x.reps >= 1 && x.reps <= 999).map(x => ({ id: x.id, dia: x.dia, ex: x.ex.slice(0, 120), carga: x.carga, reps: x.reps }));
+  out.medidas = arr(d.medidas).filter(m => m && n(m.id) && n(m.dia)).map(m => ({ id: m.id, dia: m.dia, peso: n(m.peso) ? m.peso : null, gordura: n(m.gordura) ? m.gordura : null, cintura: n(m.cintura) ? m.cintura : null }));
+  out.treinos = arr(d.treinos).filter(t => t && n(t.id) && n(t.fichaId) && n(t.dia) && n(t.volume)).map(t => ({ id: t.id, fichaId: t.fichaId, dia: t.dia, volume: t.volume, series: n(t.series) ? t.series : 0 }));
+  if (d.macros && typeof d.macros === 'object') out.macros = d.macros;
+  const ids = [...out.fichas.flatMap(f => [f.id, ...f.itens.map(i => i.id)]), ...out.series.map(x => x.id), ...out.medidas.map(m => m.id), ...out.treinos.map(t => t.id)];
+  out.prox = Math.max(n(d.prox) ? d.prox : 1, ...ids.map(i => i + 1), 1);
+  return out;
+}
+function importaBackup(arquivo) {
+  if (!arquivo) return;
+  if (arquivo.size > 5e6) return avisar('Arquivo grande demais para ser um backup do Forja.');
+  const r = new FileReader();
+  r.onload = () => {
+    let novo;
+    try { novo = limpaBackup(JSON.parse(r.result)); } catch (e) { return avisar('Não foi possível ler: ' + e.message); }
+    avisar(`Backup com ${novo.fichas.length} fichas, ${novo.series.length} séries e ${novo.medidas.length} medidas. Isso substitui os dados atuais.`, 'Substituir', () => {
+      try { localStorage.setItem('forja_antes_import', JSON.stringify(db)); } catch (e) { /* sem espaço: segue sem a cópia */ }
+      db = novo; limpaTreino(); if (!salva()) return avisar('Não foi possível salvar os dados importados.');
+      aba = 0; sub = null; render(); avisar('Backup importado.');
+    });
+  };
+  r.onerror = () => avisar('Não foi possível ler o arquivo.');
+  r.readAsText(arquivo);
+}
 
 /* ---------- evolução por exercício ---------- */
 function evolucao(nome) {

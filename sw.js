@@ -1,5 +1,5 @@
 // Cache do app inteiro: depois da primeira visita roda sem internet. Mude VERSAO a cada publicação.
-const VERSAO = 'forja-6';
+const VERSAO = 'forja-7';
 importScripts('catalogo.js');
 const ARQUIVOS = ['./', 'catalogo.js', 'index.html', 'style.css', 'app.js', 'manifest.webmanifest',
   'fonts/inter.ttf', 'fonts/space_grotesk.ttf', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png'];
