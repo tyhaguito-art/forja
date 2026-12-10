@@ -1,0 +1,2 @@
+Fotos dos exercícios: banco free-exercise-db (https://github.com/yuhonas/free-exercise-db), licença Unlicense (domínio público).
+Fotos reduzidas para 480 px. Textos de execução, nomes em português e fichas prontas escritos para o FORJA.

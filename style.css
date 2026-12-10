@@ -112,3 +112,20 @@ h1 { font-size: 34px; } h2 { font-size: 26px; text-transform: uppercase; }
 .n { font: 700 24px var(--grotesk); }
 .campo select { width: 100%; min-height: 56px; padding: 12px 14px; background: var(--ferro); color: var(--gelo); border: 1px solid #777; border-radius: 6px; font: 400 16px var(--inter); }
 .nav button { padding: 0 4px; }
+
+/* biblioteca e demonstração */
+.chips { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 4px; scrollbar-width: none; }
+.chip { flex: none; min-height: 40px; padding: 0 16px; border-radius: 999px; border: 1px solid #555; background: none; color: var(--gelo); font-weight: 500; }
+.chip[aria-pressed=true] { background: var(--gelo); color: var(--carvao); border-color: var(--gelo); }
+.lista-ex { display: flex; flex-direction: column; gap: 8px; }
+.ex-card { display: flex; align-items: center; gap: 12px; text-align: left; background: var(--ferro); border: 0; border-radius: 16px; padding: 8px; min-height: 72px; }
+.ex-card img { width: 72px; height: 56px; object-fit: cover; border-radius: 8px; background: #000; flex: none; }
+.ex-card span { display: flex; flex-direction: column; min-width: 0; }
+.ex-card small { color: var(--apagado); }
+#modal { position: fixed; inset: 0; background: rgba(0,0,0,.75); z-index: 10; display: flex; align-items: flex-end; justify-content: center; }
+#modal .folha { background: var(--carvao); width: 100%; max-width: 640px; max-height: 92dvh; overflow-y: auto; border-radius: 20px 20px 0 0; padding: 16px 16px calc(24px + var(--area-base)); display: flex; flex-direction: column; gap: 8px; }
+@media (min-width: 840px) { #modal { align-items: center; } #modal .folha { border-radius: 20px; } }
+#modal h3 { font: 700 22px var(--grotesk); margin: 0; }
+.fotos { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.fotos img { width: 100%; border-radius: 12px; background: #000; aspect-ratio: 4 / 3; object-fit: cover; }
+.passos-ex { margin: 4px 0; padding-left: 22px; display: flex; flex-direction: column; gap: 8px; }

@@ -87,7 +87,7 @@ function render() {
   const corpo = [telaInicio, telaFichas, telaMedidas, telaMacros][aba]();
   app.innerHTML = `<div class="casca"><main class="tela"><div class="miolo">${corpo}</div></main></div>` +
     `<nav class="nav" aria-label="Seções">${abas.map((t, i) => `<button type="button" data-aba="${i}" ${aba === i ? 'aria-current="page"' : ''}>${t}</button>`).join('')}</nav>`;
-  app.querySelectorAll('[data-aba]').forEach(b => b.onclick = () => { aba = +b.dataset.aba; render(); });
+  app.querySelectorAll('[data-aba]').forEach(b => b.onclick = () => { aba = +b.dataset.aba; sub = null; render(); });
   [ligaInicio, ligaFichas, ligaMedidas, ligaMacros][aba]();
 }
 
@@ -104,15 +104,90 @@ function ligaInicio() {
   });
 }
 
+/* ---------- biblioteca e modelos ---------- */
+const CAT = new Map(CATALOGO.map(c => [c.id, c]));
+const NOMEGRUPO = Object.fromEntries(GRUPOS);
+const sem = t => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+let sub = null;                 // null | 'bib' | 'mod' (dentro da aba Fichas)
+const bib = { q: '', g: '' };
+const fotos = id => `<img src="img/${id}/0.jpg" alt="" loading="lazy">`;
+
+function listaBib() {
+  const q = sem(bib.q.trim());
+  const l = CATALOGO.filter(c => (!bib.g || c.g === bib.g) && (!q || sem(c.n + ' ' + c.e + ' ' + NOMEGRUPO[c.g]).includes(q)));
+  return l.length ? l.map(c => `<button type="button" class="ex-card" data-cat="${esc(c.id)}">${fotos(c.id)}<span><b>${esc(c.n)}</b><small>${esc(NOMEGRUPO[c.g])} · ${esc(c.e)}</small></span></button>`).join('')
+    : '<div class="apagado">Nenhum exercício encontrado.</div>';
+}
+function telaBib() {
+  return `<button type="button" class="btn texto" id="voltar" style="align-self:flex-start;padding:0">← Fichas</button><h2>Biblioteca</h2>
+    ${campo('busca', 'Buscar exercício', bib.q)}
+    <div class="chips" role="group" aria-label="Grupo muscular">${[['', 'Todos'], ...GRUPOS].map(([k, n]) => `<button type="button" class="chip" data-g="${k}" aria-pressed="${bib.g === k}">${esc(n)}</button>`).join('')}</div>
+    <div class="lista-ex" id="listaBib">${listaBib()}</div>`;
+}
+function ligaBib() {
+  $('#voltar').onclick = () => { sub = null; render(); };
+  const abre = () => document.querySelectorAll('[data-cat]').forEach(b => b.onclick = () => abreDemo(b.dataset.cat, true));
+  $('#busca').oninput = e => { bib.q = e.target.value; $('#listaBib').innerHTML = listaBib(); abre(); };
+  document.querySelectorAll('[data-g]').forEach(b => b.onclick = () => { bib.g = b.dataset.g; render(); });
+  abre();
+}
+function telaMod() {
+  return `<button type="button" class="btn texto" id="voltar" style="align-self:flex-start;padding:0">← Fichas</button><h2>Fichas prontas</h2>
+    <div class="apagado">Séries e repetições são valores usuais de musculação, não individualizados. Ajuste ao seu nível e, se tiver dúvida ou alguma condição de saúde, procure um profissional de educação física.</div>
+    ${MODELOS.map((m, i) => `<section class="cartao"><b style="font-size:20px">${esc(m.n)}</b><div class="apagado">${esc(m.d)}</div>
+      <ul class="pontos">${m.f.map(f => `<li><span class="cresce">${esc(f.n)}</span><span class="apagado">${f.i.length} exercícios</span></li>`).join('')}</ul>
+      <button type="button" class="btn" data-mod="${i}">Adicionar ${m.f.length === 1 ? 'esta ficha' : 'estas ' + m.f.length + ' fichas'}</button></section>`).join('')}`;
+}
+function ligaMod() {
+  $('#voltar').onclick = () => { sub = null; render(); };
+  document.querySelectorAll('[data-mod]').forEach(b => b.onclick = () => {
+    const m = MODELOS[+b.dataset.mod];
+    for (const f of m.f) db.fichas.push({ id: novoId(), nome: f.n, itens: f.i.map(x => ({ id: novoId(), cat: x.c, nome: CAT.get(x.c).n, nota: '', series: x.s, reps: x.r, descanso: x.d })) });
+    salva(); sub = null; render(); avisar(`${m.f.length === 1 ? 'Ficha adicionada' : m.f.length + ' fichas adicionadas'}. Veja em Treino.`);
+  });
+}
+
+/* demonstração do exercício (modal) */
+function abreDemo(id, adicionar) {
+  const c = CAT.get(id); if (!c) return;
+  fechaDemo();
+  const m = document.createElement('div'); m.id = 'modal'; m.setAttribute('role', 'dialog'); m.setAttribute('aria-modal', 'true'); m.setAttribute('aria-label', c.n);
+  const add = adicionar ? `<div class="cartao" style="margin-top:8px"><b>Adicionar a uma ficha</b>
+      <div class="campo"><select id="mf" aria-label="Ficha">${db.fichas.map(f => `<option value="${f.id}">${esc(f.nome)}</option>`).join('')}<option value="novo">Nova ficha</option></select><label for="mf">Ficha</label></div>
+      <div class="linha">${campo('ms', 'Séries', '3', 'inputmode="numeric"')}${campo('mr', 'Reps', '10')}${campo('md', 'Desc. (s)', '60', 'inputmode="numeric"')}</div>
+      <button type="button" class="btn" id="mAdd">Adicionar exercício</button></div>` : '';
+  m.innerHTML = `<div class="folha"><div class="linha"><h3 class="cresce">${esc(c.n)}</h3><button type="button" class="btn texto" id="mFecha" aria-label="Fechar">Fechar</button></div>
+    <div class="apagado">${esc(NOMEGRUPO[c.g])} · ${esc(c.e)}</div>
+    <div class="fotos"><img src="img/${esc(c.id)}/0.jpg" alt="Posição inicial: ${esc(c.n)}"><img src="img/${esc(c.id)}/1.jpg" alt="Posição final: ${esc(c.n)}"></div>
+    <div class="apagado" style="font-size:13px">Esquerda: início. Direita: fim do movimento.</div>
+    <ol class="passos-ex">${c.p.map(p => `<li>${esc(p)}</li>`).join('')}</ol>
+    <div class="apagado" style="font-size:14px">Comece com carga leve, mantenha a postura e pare se sentir dor.</div>${add}</div>`;
+  document.body.appendChild(m);
+  m.onclick = e => { if (e.target === m) fechaDemo(); };
+  $('#mFecha').onclick = fechaDemo; $('#mFecha').focus();
+  if (adicionar) $('#mAdd').onclick = () => {
+    const sv = $('#mf').value, s = parseInt($('#ms').value, 10), d = parseInt($('#md').value, 10);
+    if (!Number.isFinite(s) || !Number.isFinite(d)) return avisar('Informe séries e descanso.');
+    let f = db.fichas.find(x => String(x.id) === sv);
+    if (!f) { f = { id: novoId(), nome: 'Ficha ' + (db.fichas.length + 1), itens: [] }; db.fichas.push(f); }
+    f.itens.push({ id: novoId(), cat: c.id, nome: c.n, nota: '', series: Math.min(20, Math.max(1, s)), reps: $('#mr').value.trim() || '10', descanso: Math.min(600, Math.max(0, d)) });
+    salva(); fechaDemo(); avisar(`${c.n} adicionado a ${f.nome}.`);
+  };
+}
+function fechaDemo() { const m = $('#modal'); if (m) m.remove(); }
+document.addEventListener('keydown', e => { if (e.key === 'Escape') fechaDemo(); });
+
 /* ---------- fichas ---------- */
 const campo = (id, rotulo, valor = '', extra = '', cls = '') => `<div class="campo ${cls}"><input id="${id}" value="${esc(valor)}" ${extra} aria-label="${esc(rotulo)}" placeholder=" "><label for="${id}">${esc(rotulo)}</label></div>`;
 let confirmaExcluir = 0;
 function telaFichas() {
-  return `<h2>Fichas</h2><div class="linha">${campo('nova', 'Nova ficha (ex.: Treino A)', '', 'enterkeyhint="done" data-enter="#criar"')}<button type="button" class="btn" id="criar">Criar</button></div>` +
+  if (sub === 'bib') return telaBib();
+  if (sub === 'mod') return telaMod();
+  return `<h2>Fichas</h2><div class="linha"><button type="button" class="btn ferro" id="bBib" style="flex:1">Biblioteca de exercícios</button><button type="button" class="btn ferro" id="bMod" style="flex:1">Fichas prontas</button></div><div class="linha">${campo('nova', 'Nova ficha (ex.: Treino A)', '', 'enterkeyhint="done" data-enter="#criar"')}<button type="button" class="btn" id="criar">Criar</button></div>` +
     db.fichas.map(f => `<section class="cartao" aria-label="${esc(f.nome)}">
       <div class="linha"><b class="cresce" style="font-size:20px">${esc(f.nome)}</b>
         <button type="button" class="btn perigo" data-exf="${f.id}">${confirmaExcluir === f.id ? 'Confirmar exclusão' : 'Excluir'}</button></div>
-      ${f.itens.map(i => `<div class="linha"><span class="cresce">${esc(i.nome)} — ${i.series}×${esc(i.reps)}, ${i.descanso}s${i.nota ? `<br><small class="apagado">${esc(i.nota)}</small>` : ''}</span><button type="button" class="btn texto" data-exi="${f.id}:${i.id}" aria-label="Remover ${esc(i.nome)}">✕</button></div>`).join('')}
+      ${f.itens.map(i => `<div class="linha"><span class="cresce">${esc(i.nome)} — ${i.series}×${esc(i.reps)}, ${i.descanso}s${i.nota ? `<br><small class="apagado">${esc(i.nota)}</small>` : ''}</span>${i.cat ? `<button type="button" class="btn texto" data-demo="${esc(i.cat)}">Como fazer</button>` : ''}<button type="button" class="btn texto" data-exi="${f.id}:${i.id}" aria-label="Remover ${esc(i.nome)}">✕</button></div>`).join('')}
       ${campo('t' + f.id, 'Nota do exercício (opcional)')}
       ${campo('n' + f.id, 'Exercício', '', `enterkeyhint="done" data-enter="[data-add='${f.id}']"`)}
       <div class="linha">${campo('s' + f.id, 'Séries', '3', 'inputmode="numeric"')}${campo('r' + f.id, 'Reps', '10')}${campo('d' + f.id, 'Desc. (s)', '60', 'inputmode="numeric"')}</div>
@@ -122,6 +197,11 @@ function telaFichas() {
       <button type="button" class="btn ferro" data-prog="${f.id}">Salvar programa (começa hoje)</button></section>`).join('');
 }
 function ligaFichas() {
+  if (sub === 'bib') return ligaBib();
+  if (sub === 'mod') return ligaMod();
+  $('#bBib').onclick = () => { sub = 'bib'; render(); };
+  $('#bMod').onclick = () => { sub = 'mod'; render(); };
+  document.querySelectorAll('[data-demo]').forEach(b => b.onclick = () => abreDemo(b.dataset.demo, false));
   $('#criar').onclick = () => { const n = $('#nova').value.trim(); if (n) { db.fichas.push({ id: novoId(), nome: n, itens: [] }); salva(); render(); } };
   document.querySelectorAll('[data-exf]').forEach(b => b.onclick = () => {
     const id = +b.dataset.exf;
@@ -182,6 +262,7 @@ function telaTreino(f) {
   return `<div class="treino">
     <div class="cab"><div class="topo"><span>Exercício ${treino.idx + 1} de ${total}</span><button type="button" class="btn texto" id="sair">Sair</button></div>
       <h2>${esc(item.nome)}</h2><div class="apagado" style="font-weight:500">Meta: ${item.series}×${esc(item.reps)} · descanso ${item.descanso}s</div>${hist}
+      ${item.cat ? '<button type="button" class="btn texto" id="demo" style="align-self:flex-start;padding:0;min-height:36px">Como fazer este exercício</button>' : ''}
       ${pr ? `<div class="apagado">${pr.ativo ? `Semana ${pr.sem} de ${pr.total}${pr.passo ? ` · +${fmt(pr.passo)} kg por semana` : ''}` : 'Programa concluído'}</div>` : ''}
       ${item.nota ? `<div class="nota">${esc(item.nota)}</div>` : ''}
       ${nrec.length ? `<div class="rec">Novo recorde&nbsp;${fmt(Math.max(...nrec))}&nbsp;kg</div>` : ''}</div>
@@ -201,6 +282,7 @@ function ligaTreino(f) {
     salvaTreino(); render();
   });
   document.querySelectorAll('[data-ok]').forEach(b => b.onclick = () => marca(f, item, e, +b.dataset.ok));
+  if ($('#demo')) $('#demo').onclick = () => abreDemo(item.cat, false);
   $('#sair').onclick = () => avisar('Sair do treino? As séries marcadas ficam salvas.', 'Sair', () => { limpaTreino(); render(); });
   $('#proximo').onclick = () => {
     const faltam = e.ids.filter(x => x === 0).length;

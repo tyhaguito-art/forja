@@ -1,9 +1,18 @@
 // Cache do app inteiro: depois da primeira visita roda sem internet. Mude VERSAO a cada publicação.
-const VERSAO = 'forja-3';
-const ARQUIVOS = ['./', 'index.html', 'style.css', 'app.js', 'manifest.webmanifest',
+const VERSAO = 'forja-4';
+importScripts('catalogo.js');
+const ARQUIVOS = ['./', 'catalogo.js', 'index.html', 'style.css', 'app.js', 'manifest.webmanifest',
   'fonts/inter.ttf', 'fonts/space_grotesk.ttf', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png'];
 
-self.addEventListener('install', e => { e.waitUntil(caches.open(VERSAO).then(c => c.addAll(ARQUIVOS))); self.skipWaiting(); });
+// o app em si é obrigatório; as fotos entram uma a uma (se uma falhar, o resto segue) para o catálogo funcionar sem internet
+self.addEventListener('install', e => {
+  e.waitUntil(caches.open(VERSAO).then(async c => {
+    await c.addAll(ARQUIVOS);
+    const fotos = CATALOGO.flatMap(x => [`img/${x.id}/0.jpg`, `img/${x.id}/1.jpg`]);
+    await Promise.all(fotos.map(u => c.add(u).catch(() => {})));
+  }));
+  self.skipWaiting();
+});
 self.addEventListener('activate', e => {
   e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== VERSAO).map(k => caches.delete(k)))).then(() => self.clients.claim()));
 });
