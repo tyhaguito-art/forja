@@ -102,12 +102,12 @@ function ligaInicio() {
 const campo = (id, rotulo, valor = '', extra = '', cls = '') => `<div class="campo ${cls}"><input id="${id}" value="${esc(valor)}" ${extra} aria-label="${esc(rotulo)}" placeholder=" "><label for="${id}">${esc(rotulo)}</label></div>`;
 let confirmaExcluir = 0;
 function telaFichas() {
-  return `<h2>Fichas</h2><div class="linha">${campo('nova', 'Nova ficha (ex.: Treino A)')}<button type="button" class="btn" id="criar">Criar</button></div>` +
+  return `<h2>Fichas</h2><div class="linha">${campo('nova', 'Nova ficha (ex.: Treino A)', '', 'enterkeyhint="done" data-enter="#criar"')}<button type="button" class="btn" id="criar">Criar</button></div>` +
     db.fichas.map(f => `<section class="cartao" aria-label="${esc(f.nome)}">
       <div class="linha"><b class="cresce" style="font-size:20px">${esc(f.nome)}</b>
         <button type="button" class="btn perigo" data-exf="${f.id}">${confirmaExcluir === f.id ? 'Confirmar exclusão' : 'Excluir'}</button></div>
       ${f.itens.map(i => `<div class="linha"><span class="cresce">${esc(i.nome)} — ${i.series}×${esc(i.reps)}, ${i.descanso}s</span><button type="button" class="btn texto" data-exi="${f.id}:${i.id}" aria-label="Remover ${esc(i.nome)}">✕</button></div>`).join('')}
-      ${campo('n' + f.id, 'Exercício')}
+      ${campo('n' + f.id, 'Exercício', '', `enterkeyhint="done" data-enter="[data-add='${f.id}']"`)}
       <div class="linha">${campo('s' + f.id, 'Séries', '3', 'inputmode="numeric"')}${campo('r' + f.id, 'Reps', '10')}${campo('d' + f.id, 'Desc. (s)', '60', 'inputmode="numeric"')}</div>
       <button type="button" class="btn" data-add="${f.id}">Adicionar exercício</button></section>`).join('');
 }
@@ -256,7 +256,7 @@ function grafico() {
 }
 function telaMedidas() {
   const ms = db.medidas.slice().sort((a, b) => b.dia - a.dia || b.id - a.id);
-  return `<h2>Medidas</h2><div class="cartao"><div class="linha">${campo('mp', 'Peso (kg)', '', 'inputmode="decimal"')}${campo('mg', 'Gordura (%)', '', 'inputmode="decimal"')}${campo('mc', 'Cintura (cm)', '', 'inputmode="decimal"')}</div>
+  return `<h2>Medidas</h2><div class="cartao"><div class="linha">${campo('mp', 'Peso (kg)', '', 'inputmode="decimal" data-enter="#salvaM"')}${campo('mg', 'Gordura (%)', '', 'inputmode="decimal" data-enter="#salvaM"')}${campo('mc', 'Cintura (cm)', '', 'inputmode="decimal" data-enter="#salvaM" enterkeyhint="done"')}</div>
     <button type="button" class="btn" id="salvaM">Salvar medidas de hoje</button></div>${grafico()}
     <ul class="pontos">${ms.map(m => `<li><span class="cresce">${dataBR(m.dia)} — ${[m.peso != null ? fmt(m.peso) + ' kg' : '', m.gordura != null ? fmt(m.gordura) + '%' : '', m.cintura != null ? fmt(m.cintura) + ' cm' : ''].filter(Boolean).join(' · ')}</span><button type="button" class="btn texto" data-exm="${m.id}" aria-label="Apagar medida de ${dataBR(m.dia)}">✕</button></li>`).join('')}</ul>`;
 }
@@ -271,6 +271,10 @@ function ligaMedidas() {
 }
 
 /* ---------- partida ---------- */
+// Enter do teclado do celular confirma o campo; erros aparecem na tela em vez de o app "não fazer nada".
+document.addEventListener('keydown', e => { const alvo = e.key === 'Enter' && e.target.dataset && e.target.dataset.enter; if (alvo) { e.preventDefault(); e.target.blur(); document.querySelector(alvo).click(); } });
+window.addEventListener('error', e => avisar('Erro: ' + e.message));
+window.addEventListener('unhandledrejection', e => avisar('Erro: ' + (e.reason && e.reason.message || e.reason)));
 if (!db.fichas.length && !localStorage.getItem('forja')) { salva(); }
 render();
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});

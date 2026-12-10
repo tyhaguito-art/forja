@@ -1,5 +1,5 @@
 // Cache do app inteiro: depois da primeira visita roda sem internet. Mude VERSAO a cada publicação.
-const VERSAO = 'forja-1';
+const VERSAO = 'forja-2';
 const ARQUIVOS = ['./', 'index.html', 'style.css', 'app.js', 'manifest.webmanifest',
   'fonts/inter.ttf', 'fonts/space_grotesk.ttf', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png'];
 
@@ -9,5 +9,6 @@ self.addEventListener('activate', e => {
 });
 self.addEventListener('fetch', e => {
   if (e.request.method !== 'GET') return;
-  e.respondWith(caches.match(e.request).then(r => r || fetch(e.request)));
+  // rede primeiro (atualização chega logo), cache quando estiver sem internet
+  e.respondWith(fetch(e.request).then(r => { const c = r.clone(); caches.open(VERSAO).then(k => k.put(e.request, c)); return r; }).catch(() => caches.match(e.request)));
 });
