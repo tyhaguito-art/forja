@@ -232,7 +232,7 @@ function telaFichas() {
     db.fichas.map(f => `<section class="cartao" aria-label="${esc(f.nome)}">
       <div class="linha"><b class="cresce" style="font-size:20px">${esc(f.nome)}</b>
         <button type="button" class="btn perigo" data-exf="${f.id}">${confirmaExcluir === f.id ? 'Confirmar exclusão' : 'Excluir'}</button></div>
-      ${f.itens.map(i => `<div class="linha"><span class="cresce">${esc(i.nome)} — ${i.series}×${esc(i.reps)}, ${i.descanso}s${i.nota ? `<br><small class="apagado">${esc(i.nota)}</small>` : ''}<br><select class="mini" data-tec="${f.id}:${i.id}" aria-label="Técnica de ${esc(i.nome)}">${opcTec(i.tec)}</select></span>${i.cat ? `<button type="button" class="btn texto" data-demo="${esc(i.cat)}">Como fazer</button>` : ''}<button type="button" class="btn texto" data-exi="${f.id}:${i.id}" aria-label="Remover ${esc(i.nome)}">✕</button></div>`).join('')}
+      ${f.itens.map(i => `<div class="linha"><span class="cresce">${esc(i.nome)} — ${i.series}×${esc(i.reps)}, ${i.descanso}s${i.nota ? `<br><small class="apagado">${esc(i.nota)}</small>` : ''}<br><select class="mini" data-tec="${f.id}:${i.id}" aria-label="Técnica de ${esc(i.nome)}">${opcTec(i.tec)}</select></span>${i.cat ? `<button type="button" class="btn texto" data-demo="${esc(i.cat)}">Como fazer</button>` : ''}<button type="button" class="btn texto" data-mv="${f.id}:${i.id}:-1" aria-label="Mover ${esc(i.nome)} para cima">↑</button><button type="button" class="btn texto" data-mv="${f.id}:${i.id}:1" aria-label="Mover ${esc(i.nome)} para baixo">↓</button><button type="button" class="btn texto" data-exi="${f.id}:${i.id}" aria-label="Remover ${esc(i.nome)}">✕</button></div>`).join('')}
       ${campo('t' + f.id, 'Nota do exercício (opcional)')}
       <div class="campo"><select id="te${f.id}" aria-label="Técnica">${opcTec('')}</select><label for="te${f.id}">Técnica avançada</label></div>
       ${campo('n' + f.id, 'Exercício', '', `enterkeyhint="done" data-enter="[data-add='${f.id}']"`)}
@@ -260,6 +260,12 @@ function ligaFichas() {
   document.querySelectorAll('[data-exi]').forEach(b => b.onclick = () => {
     const [fi, ii] = b.dataset.exi.split(':').map(Number); const f = db.fichas.find(x => x.id === fi);
     f.itens = f.itens.filter(i => i.id !== ii); salva(); render();
+  });
+  document.querySelectorAll('[data-mv]').forEach(b => b.onclick = () => {
+    const [fi, ii, d] = b.dataset.mv.split(':').map(Number), f = db.fichas.find(x => x.id === fi);
+    const a = f.itens.findIndex(x => x.id === ii), z = a + d;
+    if (z < 0 || z >= f.itens.length) return;
+    [f.itens[a], f.itens[z]] = [f.itens[z], f.itens[a]]; salva(); render();
   });
   document.querySelectorAll('[data-tec]').forEach(sel => sel.onchange = () => {
     const [fi, ii] = sel.dataset.tec.split(':').map(Number);
@@ -293,8 +299,14 @@ function sessaoAnterior(ex) { // séries do último dia (antes de hoje) em que o
   const d = Math.max(...l.map(x => x.dia));
   return l.filter(x => x.dia === d);
 }
+// Ordem de hoje: começa igual à ficha e pode mudar durante o treino ("deixar para depois") sem alterar a ficha.
+function ordem(f) {
+  const ids = f.itens.map(i => i.id);
+  if (!treino.ordem || treino.ordem.length !== ids.length || treino.ordem.some(id => !ids.includes(id))) treino.ordem = ids;
+  return treino.ordem.map(id => f.itens.find(i => i.id === id));
+}
 function exAtual(f) {
-  const base = f.itens[treino.idx];
+  const base = ordem(f)[treino.idx];
   if (!base) return null;
   const item = efetivo(base);
   if (!treino.ex[base.id]) {
@@ -329,6 +341,7 @@ function telaTreino(f) {
     <div class="cab"><div class="topo"><span>Exercício ${treino.idx + 1} de ${total}</span><button type="button" class="btn texto" id="sair">Sair</button></div>
       <h2>${esc(item.nome)}</h2><div class="apagado" style="font-weight:500">Meta: ${item.series}×${esc(item.reps)} · descanso ${item.descanso}s</div>${hist}
       <div class="linha" style="gap:20px">${item.cat ? '<button type="button" class="btn texto" id="demo" style="padding:0;min-height:36px">Como fazer</button>' : ''}<button type="button" class="btn texto" id="troca" style="padding:0;min-height:36px">Trocar exercício</button><button type="button" class="btn texto" id="evo" style="padding:0;min-height:36px">Evolução</button></div>
+      <div class="linha" style="gap:20px">${treino.idx > 0 ? '<button type="button" class="btn texto" id="ant" style="padding:0;min-height:36px">← Exercício anterior</button>' : ''}${!ultimo ? '<button type="button" class="btn texto" id="depois" style="padding:0;min-height:36px">Deixar para depois</button>' : ''}</div>
       ${item.tec && TEC[item.tec] ? `<div class="tec"><b>${TEC[item.tec][1]}.</b> ${esc(TEC[item.tec][2])}</div>` : ''}
       ${pr ? `<div class="apagado">${pr.ativo ? `Semana ${pr.sem} de ${pr.total}${pr.passo ? ` · +${fmt(pr.passo)} kg por semana` : ''}` : 'Programa concluído'}</div>` : ''}
       ${item.nota ? `<div class="nota">${esc(item.nota)}</div>` : ''}
@@ -352,6 +365,9 @@ function ligaTreino(f) {
   if ($('#demo')) $('#demo').onclick = () => abreDemo(item.cat, false);
   $('#troca').onclick = () => abreTroca(f, base, item);
   $('#evo').onclick = () => abreEvolucao(item.nome);
+  const vai = () => { treino.restante = 0; treino.fimDescanso = 0; salvaTreino(); render(); };
+  if ($('#ant')) $('#ant').onclick = () => { treino.idx--; vai(); };
+  if ($('#depois')) $('#depois').onclick = () => { treino.ordem.push(treino.ordem.splice(treino.idx, 1)[0]); vai(); avisar('Exercício movido para o fim do treino de hoje.'); };
   $('#sair').onclick = () => avisar('Sair do treino? As séries marcadas ficam salvas.', 'Sair', () => { limpaTreino(); render(); });
   $('#proximo').onclick = () => {
     const faltam = e.ids.filter(x => x === 0).length;
