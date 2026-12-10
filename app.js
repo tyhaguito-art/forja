@@ -18,7 +18,7 @@ function validaSerie(carga, reps) {
 }
 
 /* ---------- dados ---------- */
-let db = { fichas: [], series: [], medidas: [], prox: 1 };
+let db = { fichas: [], series: [], medidas: [], treinos: [], macros: {}, prox: 1 };
 try { db = Object.assign(db, JSON.parse(localStorage.getItem('forja') || '{}')); } catch (e) { /* dados corrompidos: começa vazio */ }
 let salvou = true;
 function salva() {
@@ -26,12 +26,18 @@ function salva() {
   return salvou;
 }
 const novoId = () => db.prox++;
+// Programa de várias semanas: a cada semana nova a carga sugerida sobe `passo` kg em relação ao último treino do exercício.
+function progresso(f) {
+  const p = f.prog; if (!p || !(p.semanas > 0)) return null;
+  const sem = Math.max(1, Math.floor((hoje() - p.inicio) / 7) + 1);
+  return { sem, total: p.semanas, passo: p.passo || 0, inicioSemana: p.inicio + (sem - 1) * 7, ativo: sem <= p.semanas };
+}
 const norm = s => s.trim().toLocaleLowerCase('pt-BR');
 function ultima(ex) {
   const l = db.series.filter(s => norm(s.ex) === norm(ex));
   if (!l.length) return null;
   const u = l[l.length - 1];
-  return { carga: u.carga, reps: u.reps, recorde: Math.max(...l.map(s => s.carga)) };
+  return { carga: u.carga, reps: u.reps, dia: u.dia, recorde: Math.max(...l.map(s => s.carga)) };
 }
 
 /* ---------- estado de tela (sobrevive a recarregar) ---------- */
@@ -76,13 +82,13 @@ function render() {
     else ligaResumo();
     return;
   }
-  telaLigada(false);
-  const abas = ['Treino', 'Fichas', 'Medidas'];
-  const corpo = [telaInicio, telaFichas, telaMedidas][aba]();
+  telaLigada(false); clearInterval(tmr);
+  const abas = ['Treino', 'Fichas', 'Medidas', 'Macros'];
+  const corpo = [telaInicio, telaFichas, telaMedidas, telaMacros][aba]();
   app.innerHTML = `<div class="casca"><main class="tela"><div class="miolo">${corpo}</div></main></div>` +
     `<nav class="nav" aria-label="Seções">${abas.map((t, i) => `<button type="button" data-aba="${i}" ${aba === i ? 'aria-current="page"' : ''}>${t}</button>`).join('')}</nav>`;
   app.querySelectorAll('[data-aba]').forEach(b => b.onclick = () => { aba = +b.dataset.aba; render(); });
-  [ligaInicio, ligaFichas, ligaMedidas][aba]();
+  [ligaInicio, ligaFichas, ligaMedidas, ligaMacros][aba]();
 }
 
 /* ---------- início ---------- */
@@ -106,10 +112,14 @@ function telaFichas() {
     db.fichas.map(f => `<section class="cartao" aria-label="${esc(f.nome)}">
       <div class="linha"><b class="cresce" style="font-size:20px">${esc(f.nome)}</b>
         <button type="button" class="btn perigo" data-exf="${f.id}">${confirmaExcluir === f.id ? 'Confirmar exclusão' : 'Excluir'}</button></div>
-      ${f.itens.map(i => `<div class="linha"><span class="cresce">${esc(i.nome)} — ${i.series}×${esc(i.reps)}, ${i.descanso}s</span><button type="button" class="btn texto" data-exi="${f.id}:${i.id}" aria-label="Remover ${esc(i.nome)}">✕</button></div>`).join('')}
+      ${f.itens.map(i => `<div class="linha"><span class="cresce">${esc(i.nome)} — ${i.series}×${esc(i.reps)}, ${i.descanso}s${i.nota ? `<br><small class="apagado">${esc(i.nota)}</small>` : ''}</span><button type="button" class="btn texto" data-exi="${f.id}:${i.id}" aria-label="Remover ${esc(i.nome)}">✕</button></div>`).join('')}
+      ${campo('t' + f.id, 'Nota do exercício (opcional)')}
       ${campo('n' + f.id, 'Exercício', '', `enterkeyhint="done" data-enter="[data-add='${f.id}']"`)}
       <div class="linha">${campo('s' + f.id, 'Séries', '3', 'inputmode="numeric"')}${campo('r' + f.id, 'Reps', '10')}${campo('d' + f.id, 'Desc. (s)', '60', 'inputmode="numeric"')}</div>
-      <button type="button" class="btn" data-add="${f.id}">Adicionar exercício</button></section>`).join('');
+      <button type="button" class="btn" data-add="${f.id}">Adicionar exercício</button>
+      <div class="apagado" style="margin-top:6px">${progresso(f) ? (progresso(f).ativo ? `Programa: semana ${progresso(f).sem} de ${progresso(f).total}` : 'Programa concluído') : 'Sem programa de semanas'}</div>
+      <div class="linha">${campo('ps' + f.id, 'Semanas', f.prog ? f.prog.semanas : '', 'inputmode="numeric"')}${campo('pk' + f.id, '+kg por semana', f.prog ? fmt(f.prog.passo || 0) : '', 'inputmode="decimal"')}</div>
+      <button type="button" class="btn ferro" data-prog="${f.id}">Salvar programa (começa hoje)</button></section>`).join('');
 }
 function ligaFichas() {
   $('#criar').onclick = () => { const n = $('#nova').value.trim(); if (n) { db.fichas.push({ id: novoId(), nome: n, itens: [] }); salva(); render(); } };
@@ -122,11 +132,18 @@ function ligaFichas() {
     const [fi, ii] = b.dataset.exi.split(':').map(Number); const f = db.fichas.find(x => x.id === fi);
     f.itens = f.itens.filter(i => i.id !== ii); salva(); render();
   });
+  document.querySelectorAll('[data-prog]').forEach(b => b.onclick = () => {
+    const id = +b.dataset.prog, f = db.fichas.find(x => x.id === id);
+    const sem = parseInt($('#ps' + id).value, 10) || 0, passo = num($('#pk' + id).value) ?? 0;
+    if (sem < 0 || sem > 52 || passo > 20) return avisar('Semanas até 52 e aumento até 20 kg por semana.');
+    f.prog = sem > 0 ? { semanas: sem, passo, inicio: hoje() } : null;
+    salva(); render(); avisar(sem > 0 ? 'Programa salvo. A semana 1 começa hoje.' : 'Programa removido.');
+  });
   document.querySelectorAll('[data-add]').forEach(b => b.onclick = () => {
     const id = +b.dataset.add, f = db.fichas.find(x => x.id === id);
     const nome = $('#n' + id).value.trim(), s = parseInt($('#s' + id).value, 10), d = parseInt($('#d' + id).value, 10);
     if (!nome || !Number.isFinite(s) || !Number.isFinite(d)) return avisar('Preencha exercício, séries e descanso.');
-    f.itens.push({ id: novoId(), nome, series: Math.min(20, Math.max(1, s)), reps: $('#r' + id).value.trim() || '10', descanso: Math.min(600, Math.max(0, d)) });
+    f.itens.push({ id: novoId(), nota: $('#t' + id).value.trim(), nome, series: Math.min(20, Math.max(1, s)), reps: $('#r' + id).value.trim() || '10', descanso: Math.min(600, Math.max(0, d)) });
     salva(); render();
   });
 }
@@ -136,9 +153,10 @@ function exAtual(f) {
   const item = f.itens[treino.idx];
   if (!item) return null;
   if (!treino.ex[item.id]) {
-    const u = ultima(item.nome);
+    const u = ultima(item.nome), pr = progresso(f);
+    const sobe = u && pr && pr.ativo && pr.passo && u.dia < pr.inicioSemana ? pr.passo : 0;
     treino.ex[item.id] = {
-      c: Array(item.series).fill(u ? fmt(u.carga) : ''),
+      c: Array(item.series).fill(u ? fmt(Math.min(1000, u.carga + sobe)) : ''),
       r: Array(item.series).fill(u ? String(u.reps) : (parseInt(item.reps, 10) ? String(parseInt(item.reps, 10)) : '')),
       ids: Array(item.series).fill(0), rec: Array(item.series).fill(0), tentou: Array(item.series).fill(0),
     };
@@ -148,7 +166,7 @@ function exAtual(f) {
 function telaTreino(f) {
   if (!f.itens.length) return `<div class="resumo"><h2>Ficha vazia</h2><div class="apagado">Adicione exercícios na aba Fichas.</div><button type="button" class="btn" id="vazia">Voltar ao início</button></div>`;
   const { item, e, u } = exAtual(f);
-  const prox = e.ids.indexOf(0), total = f.itens.length, ultimo = treino.idx + 1 === total;
+  const prox = e.ids.indexOf(0), total = f.itens.length, ultimo = treino.idx + 1 === total, pr = progresso(f);
   const nrec = e.rec.map((v, i) => v ? num(e.c[i]) : null).filter(v => v !== null);
   const hist = u ? `<div class="hist">Última <b>${fmt(u.carga)}&nbsp;kg&nbsp;×&nbsp;${u.reps}</b> &nbsp; Recorde <b>${fmt(u.recorde)}&nbsp;kg</b></div>` : '<div class="hist" style="color:var(--brasa)">Primeira vez neste exercício</div>';
   const linhas = item.series ? Array.from({ length: item.series }, (_, s) => {
@@ -164,6 +182,8 @@ function telaTreino(f) {
   return `<div class="treino">
     <div class="cab"><div class="topo"><span>Exercício ${treino.idx + 1} de ${total}</span><button type="button" class="btn texto" id="sair">Sair</button></div>
       <h2>${esc(item.nome)}</h2><div class="apagado" style="font-weight:500">Meta: ${item.series}×${esc(item.reps)} · descanso ${item.descanso}s</div>${hist}
+      ${pr ? `<div class="apagado">${pr.ativo ? `Semana ${pr.sem} de ${pr.total}${pr.passo ? ` · +${fmt(pr.passo)} kg por semana` : ''}` : 'Programa concluído'}</div>` : ''}
+      ${item.nota ? `<div class="nota">${esc(item.nota)}</div>` : ''}
       ${nrec.length ? `<div class="rec">Novo recorde&nbsp;${fmt(Math.max(...nrec))}&nbsp;kg</div>` : ''}</div>
     <div class="series" id="lista">${linhas}</div>
     <div class="descanso-slot" id="slot"></div>
@@ -184,7 +204,7 @@ function ligaTreino(f) {
   $('#sair').onclick = () => avisar('Sair do treino? As séries marcadas ficam salvas.', 'Sair', () => { limpaTreino(); render(); });
   $('#proximo').onclick = () => {
     const faltam = e.ids.filter(x => x === 0).length;
-    const ir = () => { if (treino.idx + 1 === f.itens.length) { treino.terminou = true; treino.fim = Date.now(); } else treino.idx++; treino.restante = 0; treino.fimDescanso = 0; salvaTreino(); render(); };
+    const ir = () => { if (treino.idx + 1 === f.itens.length) { fechaTreino(f); } else treino.idx++; treino.restante = 0; treino.fimDescanso = 0; salvaTreino(); render(); };
     if (faltam > 0) avisar(`Faltam ${faltam} ${faltam === 1 ? 'série' : 'séries'}. Avançar mesmo assim?`, 'Avançar', ir); else ir();
   };
 }
@@ -209,6 +229,14 @@ function marca(f, item, e, s) {
   salvaTreino(); render();
 }
 
+function fechaTreino(f) {
+  treino.terminou = true; treino.fim = Date.now();
+  const ant = db.treinos.filter(t => t.fichaId === f.id).pop();
+  treino.anterior = ant ? { volume: ant.volume, dia: ant.dia } : null;
+  db.treinos.push({ id: novoId(), fichaId: f.id, dia: hoje(), volume: treino.volume, series: treino.feitas });
+  salva();
+}
+
 /* cronômetro: só o cartão se atualiza (digitar nos campos não perde o foco) */
 let tmr;
 function tique() {
@@ -224,6 +252,7 @@ function tique() {
   };
   let pronto = 0;
   const passo = () => {
+    if (!treino) return clearInterval(tmr);
     if (pronto) { if (Date.now() > pronto + 10000) { clearInterval(tmr); desenha(0); } return; }
     if (!treino.fimDescanso) return desenha(0);
     const seg = Math.max(0, Math.ceil((treino.fimDescanso - Date.now()) / 1000));
@@ -237,8 +266,16 @@ function tique() {
 function telaResumo(f) {
   const min = Math.max(0, Math.round((treino.fim - treino.inicio) / 60000));
   return `<div class="resumo"><h2>Treino concluído</h2><div class="apagado">${esc(f.nome)}</div><div class="apagado" style="margin-top:16px">Volume</div>
-    <div class="vol">${Math.round(treino.volume).toLocaleString('pt-BR')} kg</div><div class="apagado">${min} min · ${treino.feitas} ${treino.feitas === 1 ? 'série' : 'séries'}</div>
+    <div class="vol">${Math.round(treino.volume).toLocaleString('pt-BR')} kg</div><div class="apagado">${min} min · ${treino.feitas} ${treino.feitas === 1 ? 'série' : 'séries'}</div>${comparacao()}
     <button type="button" class="btn" id="volta" style="margin-top:24px;min-width:240px">Voltar ao início</button></div>`;
+}
+function comparacao() {
+  const a = treino.anterior;
+  if (!a) return '<div class="apagado" style="margin-top:8px">Primeiro treino desta ficha. Na próxima vez você vê a comparação.</div>';
+  const dif = treino.volume - a.volume, pct = a.volume > 0 ? Math.round(dif / a.volume * 100) : null;
+  const sinal = dif > 0 ? '+' : dif < 0 ? '−' : '';
+  return `<div style="margin-top:8px">Treino anterior (${dataBR(a.dia)}): <b>${Math.round(a.volume).toLocaleString('pt-BR')} kg</b></div>
+    <div class="vol2">${sinal}${Math.abs(Math.round(dif)).toLocaleString('pt-BR')} kg${pct === null ? '' : ` (${sinal}${Math.abs(pct)}%)`}</div>`;
 }
 function ligaResumo() { $('#volta').onclick = () => { limpaTreino(); render(); }; }
 
@@ -268,6 +305,37 @@ function ligaMedidas() {
     db.medidas.push({ id: novoId(), dia: hoje(), peso: p, gordura: g, cintura: c }); salva(); render();
   };
   document.querySelectorAll('[data-exm]').forEach(b => b.onclick = () => { db.medidas = db.medidas.filter(m => m.id !== +b.dataset.exm); salva(); render(); });
+}
+
+/* ---------- macros ---------- */
+const ATIV = [['Sedentário (pouco ou nenhum exercício)', 1.2], ['Leve (1 a 3 treinos por semana)', 1.375], ['Moderado (3 a 5 treinos)', 1.55], ['Intenso (6 a 7 treinos)', 1.725], ['Muito intenso (treino pesado todo dia)', 1.9]];
+const OBJ = [['Perder gordura (−400 kcal)', -400], ['Manter o peso', 0], ['Ganhar massa (+300 kcal)', 300]];
+const select = (id, rotulo, ops, sel) => `<div class="campo"><select id="${id}" aria-label="${rotulo}">${ops.map((o, i) => `<option value="${i}" ${+sel === i ? 'selected' : ''}>${esc(o[0])}</option>`).join('')}</select><label for="${id}">${rotulo}</label></div>`;
+function telaMacros() {
+  const m = db.macros, ult = db.medidas.filter(x => x.peso != null).sort((a, b) => b.dia - a.dia)[0];
+  return `<h2>Macros</h2><div class="cartao">
+    <div class="linha"><button type="button" class="btn" id="sM" style="flex:1">Homem</button><button type="button" class="btn" id="sF" style="flex:1">Mulher</button></div>
+    <div class="linha">${campo('mi', 'Idade', m.idade ?? '', 'inputmode="numeric"')}${campo('mw', 'Peso (kg)', m.peso ?? (ult ? fmt(ult.peso) : ''), 'inputmode="decimal"')}${campo('mh', 'Altura (cm)', m.altura ?? '', 'inputmode="numeric"')}</div>
+    ${select('ma', 'Atividade', ATIV, m.ativ ?? 1)}${select('mo', 'Objetivo', OBJ, m.obj ?? 1)}
+    <button type="button" class="btn" id="calcM">Calcular</button></div><div id="resM"></div>`;
+}
+function ligaMacros() {
+  let sexo = db.macros.sexo === 'F' ? 'F' : 'M';
+  const marca = () => { $('#sM').className = 'btn' + (sexo === 'M' ? '' : ' contorno'); $('#sF').className = 'btn' + (sexo === 'F' ? '' : ' contorno'); $('#sM').style.borderRadius = $('#sF').style.borderRadius = '16px'; };
+  $('#sM').onclick = () => { sexo = 'M'; marca(); }; $('#sF').onclick = () => { sexo = 'F'; marca(); }; marca();
+  $('#calcM').onclick = () => {
+    const idade = parseInt($('#mi').value, 10), peso = num($('#mw').value), alt = parseInt($('#mh').value, 10);
+    if (!(idade >= 14 && idade <= 100) || !(peso >= 30 && peso <= 300) || !(alt >= 120 && alt <= 230)) return avisar('Confira idade (14 a 100), peso (30 a 300 kg) e altura (120 a 230 cm).');
+    const ativ = +$('#ma').value, obj = +$('#mo').value;
+    db.macros = { sexo, idade, peso, altura: alt, ativ, obj }; salva();
+    // Mifflin-St Jeor; proteína 2 g/kg, gordura 0,8 g/kg, carboidrato = o que sobra
+    const tmb = 10 * peso + 6.25 * alt - 5 * idade + (sexo === 'M' ? 5 : -161);
+    const kcal = Math.round(tmb * ATIV[ativ][1] + OBJ[obj][1]);
+    const p = Math.round(2 * peso), g = Math.round(0.8 * peso), c = Math.max(0, Math.round((kcal - p * 4 - g * 9) / 4));
+    $('#resM').innerHTML = `<div class="cartao" style="margin-top:12px"><div class="vol2">${kcal.toLocaleString('pt-BR')} kcal por dia</div>
+      <div class="linha" style="justify-content:space-around;text-align:center"><div><b class="n">${p} g</b><br>proteína</div><div><b class="n">${c} g</b><br>carboidrato</div><div><b class="n">${g} g</b><br>gordura</div></div>
+      <div class="apagado">Estimativa pela fórmula de Mifflin-St Jeor. Não substitui nutricionista.</div></div>`;
+  };
 }
 
 /* ---------- partida ---------- */
