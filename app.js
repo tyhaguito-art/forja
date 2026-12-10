@@ -93,11 +93,15 @@ function render() {
 
 /* ---------- início ---------- */
 function telaInicio() {
+  if (sub === 'hist') return telaHist();
   return `${LOGO}<h1>FORJA</h1><div class="apagado">Forje sua força, série por série.</div><h2 style="margin-top:8px">Treino de hoje</h2>` +
     (db.fichas.length ? db.fichas.map(f => `<button type="button" class="btn grande" data-ini="${f.id}">${esc(f.nome)}</button>`).join('')
-      : '<div class="apagado">Nenhuma ficha ainda. Crie a primeira na aba Fichas.</div>');
+      : '<div class="apagado">Nenhuma ficha ainda. Crie a primeira na aba Fichas.</div>') +
+    (db.series.length ? '<button type="button" class="btn ferro" id="bHist" style="margin-top:8px">Histórico de treinos</button>' : '');
 }
 function ligaInicio() {
+  if (sub === 'hist') return ligaHist();
+  if ($('#bHist')) $('#bHist').onclick = () => { sub = 'hist'; histN = 30; render(); };
   document.querySelectorAll('[data-ini]').forEach(b => b.onclick = () => {
     treino = { fichaId: +b.dataset.ini, idx: 0, volume: 0, feitas: 0, inicio: Date.now(), fim: 0, restante: 0, terminou: false, ex: {} };
     salvaTreino(); render();
@@ -425,6 +429,45 @@ function comparacao() {
     <div class="vol2">${sinal}${Math.abs(Math.round(dif)).toLocaleString('pt-BR')} kg${pct === null ? '' : ` (${sinal}${Math.abs(pct)}%)`}</div>`;
 }
 function ligaResumo() { $('#volta').onclick = () => { limpaTreino(); render(); }; }
+
+/* ---------- histórico de treinos ---------- */
+let histN = 30;
+function sessoes() { // um treino por dia, montado a partir das séries registradas
+  const por = new Map();
+  for (const x of db.series) {
+    const s = por.get(x.dia) || { dia: x.dia, ex: new Map(), vol: 0, n: 0 };
+    const k = norm(x.ex), e = s.ex.get(k) || { nome: x.ex, sets: [] };
+    e.sets.push(x); s.ex.set(k, e); s.vol += x.carga * x.reps; s.n++; por.set(x.dia, s);
+  }
+  return [...por.values()].sort((a, b) => b.dia - a.dia);
+}
+function telaHist() {
+  const ss = sessoes(), lim = hoje() - 30;
+  const rec = new Set();
+  for (const nome of new Map(db.series.map(x => [norm(x.ex), x.ex])).values()) evolucao(nome).forEach((p, i) => { if (i > 0 && p.rec) rec.add(norm(nome) + '|' + p.dia); });
+  const fichaNome = id => (db.fichas.find(f => f.id === id) || { nome: 'Ficha apagada' }).nome;
+  const cartao = s => {
+    const fichas = [...new Set(db.treinos.filter(t => t.dia === s.dia).map(t => fichaNome(t.fichaId)))];
+    const dia = new Date(s.dia * 864e5).toLocaleDateString('pt-BR', { weekday: 'short', day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'UTC' });
+    return `<details class="cartao"><summary><b>${esc(dia)}</b>${fichas.length ? ' · ' + esc(fichas.join(' + ')) : ''}<br><span class="apagado">${Math.round(s.vol).toLocaleString('pt-BR')} kg · ${s.n} ${s.n === 1 ? 'série' : 'séries'} · ${s.ex.size} ${s.ex.size === 1 ? 'exercício' : 'exercícios'}</span></summary>
+      ${[...s.ex.entries()].map(([k, e]) => `<div class="hist-ex"><b>${esc(e.nome)}</b>${rec.has(k + '|' + s.dia) ? ' <span class="rec" style="font-size:14px">recorde</span>' : ''}<br><span class="apagado">${e.sets.map(x => `${fmt(x.carga)}×${x.reps}`).join(' · ')}</span></div>`).join('')}
+      <button type="button" class="btn perigo" data-delh="${s.dia}">Apagar este dia</button></details>`;
+  };
+  return `<button type="button" class="btn texto" id="voltar" style="align-self:flex-start;padding:0">← Treino</button><h2>Histórico</h2>
+    <div class="apagado">${ss.filter(s => s.dia > lim).length} dias de treino nos últimos 30 dias · ${ss.length} no total</div>
+    ${ss.slice(0, histN).map(cartao).join('')}${ss.length > histN ? '<button type="button" class="btn ferro" id="maisH">Mostrar mais</button>' : ''}`;
+}
+function ligaHist() {
+  $('#voltar').onclick = () => { sub = null; render(); };
+  if ($('#maisH')) $('#maisH').onclick = () => { histN += 30; render(); };
+  document.querySelectorAll('[data-delh]').forEach(b => b.onclick = () => {
+    const dia = +b.dataset.delh;
+    avisar(`Apagar os registros de ${dataBR(dia)}? Isso muda recordes e gráficos.`, 'Apagar', () => {
+      db.series = db.series.filter(x => x.dia !== dia); db.treinos = db.treinos.filter(t => t.dia !== dia);
+      salva(); if (!db.series.length) sub = null; render();
+    });
+  });
+}
 
 /* ---------- backup ---------- */
 const ultimoBackup = () => { const d = localStorage.getItem('forja_backup'); return d ? dataBR(+d) : null; };

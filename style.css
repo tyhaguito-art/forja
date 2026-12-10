@@ -141,3 +141,8 @@ h1 { font-size: 34px; } h2 { font-size: 26px; text-transform: uppercase; }
 .marca { display: flex; align-items: center; gap: 10px; min-height: 44px; }
 .marca input { width: 22px; height: 22px; accent-color: var(--brasa); }
 #modal .folha > * { flex: none; }
+
+details.cartao > summary { cursor: pointer; list-style: none; min-height: 44px; }
+details.cartao > summary::-webkit-details-marker { display: none; }
+details.cartao[open] > summary { margin-bottom: 8px; }
+.hist-ex { padding: 6px 0; border-top: 1px solid var(--linha); }
