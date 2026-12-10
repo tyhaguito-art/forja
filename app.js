@@ -1,0 +1,276 @@
+'use strict';
+// FORJA web: mesmas regras do app Android. Dados só neste aparelho (localStorage), sem servidor.
+
+/* ---------- utilidades ---------- */
+const $ = s => document.querySelector(s);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const num = s => { const n = parseFloat(String(s).trim().replace(',', '.')); return Number.isFinite(n) && n >= 0 ? n : null; };
+const fmt = d => Number.isInteger(d) ? String(d) : d.toFixed(1).replace('.', ',');
+const hoje = () => { const d = new Date(); return Math.floor((d.getTime() - d.getTimezoneOffset() * 60000) / 864e5); };
+const dataBR = dia => new Date(dia * 864e5).toLocaleDateString('pt-BR', { timeZone: 'UTC' });
+function validaSerie(carga, reps) {
+  const c = num(carga); if (c === null) return 'informe a carga em kg.';
+  const r = parseInt(String(reps).trim(), 10);
+  if (c > 1000) return 'carga acima de 1000 kg. Confira o valor.';
+  if (!Number.isInteger(r) || r < 1) return 'informe as repetições.';
+  if (r > 999) return 'repetições acima de 999. Confira o valor.';
+  return null;
+}
+
+/* ---------- dados ---------- */
+let db = { fichas: [], series: [], medidas: [], prox: 1 };
+try { db = Object.assign(db, JSON.parse(localStorage.getItem('forja') || '{}')); } catch (e) { /* dados corrompidos: começa vazio */ }
+let salvou = true;
+function salva() {
+  try { localStorage.setItem('forja', JSON.stringify(db)); salvou = true; } catch (e) { salvou = false; }
+  return salvou;
+}
+const novoId = () => db.prox++;
+const norm = s => s.trim().toLocaleLowerCase('pt-BR');
+function ultima(ex) {
+  const l = db.series.filter(s => norm(s.ex) === norm(ex));
+  if (!l.length) return null;
+  const u = l[l.length - 1];
+  return { carga: u.carga, reps: u.reps, recorde: Math.max(...l.map(s => s.carga)) };
+}
+
+/* ---------- estado de tela (sobrevive a recarregar) ---------- */
+let aba = 0;
+let treino = null; // { fichaId, idx, volume, feitas, inicio, fim, restante, terminou, ex: {itemId: {c[], r[], ids[], rec[]}} }
+try { treino = JSON.parse(localStorage.getItem('forja_treino') || 'null'); } catch (e) { treino = null; }
+const salvaTreino = () => localStorage.setItem('forja_treino', JSON.stringify(treino));
+function limpaTreino() { treino = null; localStorage.removeItem('forja_treino'); }
+
+/* ---------- aviso (snackbar) ---------- */
+let tAviso;
+function avisar(msg, acaoTxt, acao) {
+  const el = $('#aviso');
+  el.innerHTML = `<span>${esc(msg)}</span>` + (acaoTxt ? `<button type="button">${esc(acaoTxt)}</button>` : '');
+  el.hidden = false;
+  if (acaoTxt) el.querySelector('button').onclick = () => { el.hidden = true; acao(); };
+  clearTimeout(tAviso); tAviso = setTimeout(() => { el.hidden = true; }, acaoTxt ? 6000 : 4000);
+}
+
+/* ---------- vibração e tela ligada ---------- */
+function vibrar(curta) { if (navigator.vibrate) navigator.vibrate(curta ? [60, 70, 110] : [400, 150, 400, 150, 400]); } // iPhone não tem vibração no navegador
+let trava = null;
+async function telaLigada(ligar) {
+  try {
+    if (ligar && 'wakeLock' in navigator && !trava) trava = await navigator.wakeLock.request('screen');
+    else if (!ligar && trava) { await trava.release(); trava = null; }
+  } catch (e) { trava = null; }
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && treino && !treino.terminou) { trava = null; telaLigada(true); } });
+
+/* ---------- raiz ---------- */
+const LOGO = `<svg class="logo" viewBox="0 0 750 620" role="img" aria-label="Forja"><path fill="#FF7043" d="M195 0H750L670 145H260L85 480 0 337Z"/><path fill="#FF5722" d="M215.76 36H689.02L648.75 109H238.19L82.97 406.13 41.73 336.76Z"/><path fill="#FF7043" d="M290 253H605L525 400H345L200 620H55Z"/><path fill="#FF5722" d="M309.7 289H544.42L503.61 364H325.61L180.61 584H120.8Z"/></svg>`;
+
+function render() {
+  const app = $('#app');
+  if (treino) {
+    const f = db.fichas.find(x => x.id === treino.fichaId);
+    if (!f) { limpaTreino(); return render(); }
+    app.innerHTML = treino.terminou ? telaResumo(f) : telaTreino(f);
+    telaLigada(!treino.terminou);
+    if (!treino.terminou) { ligaTreino(f); tique(); }
+    else ligaResumo();
+    return;
+  }
+  telaLigada(false);
+  const abas = ['Treino', 'Fichas', 'Medidas'];
+  const corpo = [telaInicio, telaFichas, telaMedidas][aba]();
+  app.innerHTML = `<div class="casca"><main class="tela"><div class="miolo">${corpo}</div></main></div>` +
+    `<nav class="nav" aria-label="Seções">${abas.map((t, i) => `<button type="button" data-aba="${i}" ${aba === i ? 'aria-current="page"' : ''}>${t}</button>`).join('')}</nav>`;
+  app.querySelectorAll('[data-aba]').forEach(b => b.onclick = () => { aba = +b.dataset.aba; render(); });
+  [ligaInicio, ligaFichas, ligaMedidas][aba]();
+}
+
+/* ---------- início ---------- */
+function telaInicio() {
+  return `${LOGO}<h1>FORJA</h1><div class="apagado">Forje sua força, série por série.</div><h2 style="margin-top:8px">Treino de hoje</h2>` +
+    (db.fichas.length ? db.fichas.map(f => `<button type="button" class="btn grande" data-ini="${f.id}">${esc(f.nome)}</button>`).join('')
+      : '<div class="apagado">Nenhuma ficha ainda. Crie a primeira na aba Fichas.</div>');
+}
+function ligaInicio() {
+  document.querySelectorAll('[data-ini]').forEach(b => b.onclick = () => {
+    treino = { fichaId: +b.dataset.ini, idx: 0, volume: 0, feitas: 0, inicio: Date.now(), fim: 0, restante: 0, terminou: false, ex: {} };
+    salvaTreino(); render();
+  });
+}
+
+/* ---------- fichas ---------- */
+const campo = (id, rotulo, valor = '', extra = '', cls = '') => `<div class="campo ${cls}"><input id="${id}" value="${esc(valor)}" ${extra} aria-label="${esc(rotulo)}" placeholder=" "><label for="${id}">${esc(rotulo)}</label></div>`;
+let confirmaExcluir = 0;
+function telaFichas() {
+  return `<h2>Fichas</h2><div class="linha">${campo('nova', 'Nova ficha (ex.: Treino A)')}<button type="button" class="btn" id="criar">Criar</button></div>` +
+    db.fichas.map(f => `<section class="cartao" aria-label="${esc(f.nome)}">
+      <div class="linha"><b class="cresce" style="font-size:20px">${esc(f.nome)}</b>
+        <button type="button" class="btn perigo" data-exf="${f.id}">${confirmaExcluir === f.id ? 'Confirmar exclusão' : 'Excluir'}</button></div>
+      ${f.itens.map(i => `<div class="linha"><span class="cresce">${esc(i.nome)} — ${i.series}×${esc(i.reps)}, ${i.descanso}s</span><button type="button" class="btn texto" data-exi="${f.id}:${i.id}" aria-label="Remover ${esc(i.nome)}">✕</button></div>`).join('')}
+      ${campo('n' + f.id, 'Exercício')}
+      <div class="linha">${campo('s' + f.id, 'Séries', '3', 'inputmode="numeric"')}${campo('r' + f.id, 'Reps', '10')}${campo('d' + f.id, 'Desc. (s)', '60', 'inputmode="numeric"')}</div>
+      <button type="button" class="btn" data-add="${f.id}">Adicionar exercício</button></section>`).join('');
+}
+function ligaFichas() {
+  $('#criar').onclick = () => { const n = $('#nova').value.trim(); if (n) { db.fichas.push({ id: novoId(), nome: n, itens: [] }); salva(); render(); } };
+  document.querySelectorAll('[data-exf]').forEach(b => b.onclick = () => {
+    const id = +b.dataset.exf;
+    if (confirmaExcluir === id) { db.fichas = db.fichas.filter(f => f.id !== id); confirmaExcluir = 0; salva(); } else confirmaExcluir = id;
+    render();
+  });
+  document.querySelectorAll('[data-exi]').forEach(b => b.onclick = () => {
+    const [fi, ii] = b.dataset.exi.split(':').map(Number); const f = db.fichas.find(x => x.id === fi);
+    f.itens = f.itens.filter(i => i.id !== ii); salva(); render();
+  });
+  document.querySelectorAll('[data-add]').forEach(b => b.onclick = () => {
+    const id = +b.dataset.add, f = db.fichas.find(x => x.id === id);
+    const nome = $('#n' + id).value.trim(), s = parseInt($('#s' + id).value, 10), d = parseInt($('#d' + id).value, 10);
+    if (!nome || !Number.isFinite(s) || !Number.isFinite(d)) return avisar('Preencha exercício, séries e descanso.');
+    f.itens.push({ id: novoId(), nome, series: Math.min(20, Math.max(1, s)), reps: $('#r' + id).value.trim() || '10', descanso: Math.min(600, Math.max(0, d)) });
+    salva(); render();
+  });
+}
+
+/* ---------- treino ---------- */
+function exAtual(f) {
+  const item = f.itens[treino.idx];
+  if (!item) return null;
+  if (!treino.ex[item.id]) {
+    const u = ultima(item.nome);
+    treino.ex[item.id] = {
+      c: Array(item.series).fill(u ? fmt(u.carga) : ''),
+      r: Array(item.series).fill(u ? String(u.reps) : (parseInt(item.reps, 10) ? String(parseInt(item.reps, 10)) : '')),
+      ids: Array(item.series).fill(0), rec: Array(item.series).fill(0), tentou: Array(item.series).fill(0),
+    };
+  }
+  return { item, e: treino.ex[item.id], u: ultima(item.nome) };
+}
+function telaTreino(f) {
+  if (!f.itens.length) return `<div class="resumo"><h2>Ficha vazia</h2><div class="apagado">Adicione exercícios na aba Fichas.</div><button type="button" class="btn" id="vazia">Voltar ao início</button></div>`;
+  const { item, e, u } = exAtual(f);
+  const prox = e.ids.indexOf(0), total = f.itens.length, ultimo = treino.idx + 1 === total;
+  const nrec = e.rec.map((v, i) => v ? num(e.c[i]) : null).filter(v => v !== null);
+  const hist = u ? `<div class="hist">Última <b>${fmt(u.carga)}&nbsp;kg&nbsp;×&nbsp;${u.reps}</b> &nbsp; Recorde <b>${fmt(u.recorde)}&nbsp;kg</b></div>` : '<div class="hist" style="color:var(--brasa)">Primeira vez neste exercício</div>';
+  const linhas = item.series ? Array.from({ length: item.series }, (_, s) => {
+    const feita = e.ids[s] > 0, erro = e.tentou[s] && !feita;
+    const ek = erro && (num(e.c[s]) === null || num(e.c[s]) > 1000), er = erro && !(parseInt(e.r[s], 10) >= 1 && parseInt(e.r[s], 10) <= 999);
+    const cls = feita ? (e.rec[s] ? 'feita recorde' : 'feita') : (s === prox ? 'proxima' : '');
+    return `<div class="serie">${s === prox ? `<div class="passos"><button type="button" class="btn contorno" data-passo="-2.5">−2,5 kg</button><button type="button" class="btn contorno" data-passo="2.5">+2,5 kg</button></div>` : ''}
+      <div class="linha"><span class="num">${s + 1}</span>
+        <div class="k">${campo('c' + s, 'kg', e.c[s], `inputmode="decimal" data-c="${s}" ${feita ? 'disabled' : ''}`, ek ? 'erro' : '')}</div>
+        <div class="r">${campo('r' + s, 'reps', e.r[s], `inputmode="numeric" data-r="${s}" ${feita ? 'disabled' : ''}`, er ? 'erro' : '')}</div>
+        <button type="button" class="ok ${cls}" data-ok="${s}" aria-label="${feita ? 'Desfazer série ' : 'Marcar série '}${s + 1}${feita ? '' : ' como feita'}">${feita ? '✓' : 'OK'}</button></div></div>`;
+  }).join('') : '';
+  return `<div class="treino">
+    <div class="cab"><div class="topo"><span>Exercício ${treino.idx + 1} de ${total}</span><button type="button" class="btn texto" id="sair">Sair</button></div>
+      <h2>${esc(item.nome)}</h2><div class="apagado" style="font-weight:500">Meta: ${item.series}×${esc(item.reps)} · descanso ${item.descanso}s</div>${hist}
+      ${nrec.length ? `<div class="rec">Novo recorde&nbsp;${fmt(Math.max(...nrec))}&nbsp;kg</div>` : ''}</div>
+    <div class="series" id="lista">${linhas}</div>
+    <div class="descanso-slot" id="slot"></div>
+    <button type="button" class="btn proximo ${prox < 0 ? '' : 'ferro'}" id="proximo">${ultimo ? 'Finalizar treino' : 'Próximo exercício'}</button></div>`;
+}
+function ligaTreino(f) {
+  if ($('#vazia')) return $('#vazia').onclick = () => { limpaTreino(); render(); };
+  const { item, e } = exAtual(f);
+  const lista = $('#lista'), prox = e.ids.indexOf(0);
+  if (prox >= 0) { const alvo = lista.children[prox]; if (alvo) lista.scrollTop = Math.max(0, alvo.offsetTop - lista.clientHeight + alvo.offsetHeight + 8); }
+  document.querySelectorAll('[data-c]').forEach(i => i.oninput = () => { e.c[+i.dataset.c] = i.value; salvaTreino(); });
+  document.querySelectorAll('[data-r]').forEach(i => i.oninput = () => { e.r[+i.dataset.r] = i.value; salvaTreino(); });
+  document.querySelectorAll('[data-passo]').forEach(b => b.onclick = () => {
+    for (let i = prox; i < item.series; i++) if (e.ids[i] === 0) e.c[i] = fmt(Math.min(1000, Math.max(0, (num(e.c[i]) ?? 0) + +b.dataset.passo)));
+    salvaTreino(); render();
+  });
+  document.querySelectorAll('[data-ok]').forEach(b => b.onclick = () => marca(f, item, e, +b.dataset.ok));
+  $('#sair').onclick = () => avisar('Sair do treino? As séries marcadas ficam salvas.', 'Sair', () => { limpaTreino(); render(); });
+  $('#proximo').onclick = () => {
+    const faltam = e.ids.filter(x => x === 0).length;
+    const ir = () => { if (treino.idx + 1 === f.itens.length) { treino.terminou = true; treino.fim = Date.now(); } else treino.idx++; treino.restante = 0; treino.fimDescanso = 0; salvaTreino(); render(); };
+    if (faltam > 0) avisar(`Faltam ${faltam} ${faltam === 1 ? 'série' : 'séries'}. Avançar mesmo assim?`, 'Avançar', ir); else ir();
+  };
+}
+function marca(f, item, e, s) {
+  if (e.ids[s] > 0) { // ✓ desfaz
+    const i = db.series.findIndex(x => x.id === e.ids[s]);
+    if (i >= 0) { const x = db.series[i]; treino.volume -= x.carga * x.reps; treino.feitas--; db.series.splice(i, 1); salva(); }
+    e.ids[s] = 0; e.rec[s] = 0; salvaTreino(); return render();
+  }
+  e.tentou[s] = 1;
+  const msg = validaSerie(e.c[s], e.r[s]);
+  if (msg) { salvaTreino(); render(); return avisar(`Série ${s + 1}: ${msg}`); }
+  const c = num(e.c[s]), r = parseInt(e.r[s], 10), u = ultima(item.nome);
+  const hist = u ? u.recorde : Infinity;
+  const hojeMax = Math.max(0, ...e.c.map((v, i) => (i !== s && e.ids[i] > 0 ? num(v) ?? 0 : 0)));
+  const id = novoId();
+  db.series.push({ id, dia: hoje(), ex: item.nome, carga: c, reps: r });
+  if (!salva()) { db.series.pop(); return avisar(`Não foi possível salvar a série ${s + 1}. Tente de novo.`); }
+  e.ids[s] = id; treino.volume += c * r; treino.feitas++;
+  if (u && c > Math.max(hist, hojeMax)) { e.rec[s] = 1; vibrar(true); }
+  if (item.descanso > 0) { treino.fimDescanso = Date.now() + item.descanso * 1000; treino.restante = 1; }
+  salvaTreino(); render();
+}
+
+/* cronômetro: só o cartão se atualiza (digitar nos campos não perde o foco) */
+let tmr;
+function tique() {
+  clearInterval(tmr);
+  const slot = $('#slot'); if (!slot || !treino) return;
+  const desenha = seg => {
+    if (seg === 0) { slot.innerHTML = ''; return; }
+    const pronto = seg < 0;
+    slot.innerHTML = `<div class="descanso">${pronto ? '<div class="t" role="status">PRONTO</div><button type="button" class="btn contorno" id="fechar">Fechar</button>'
+      : `<div class="t">${Math.floor(seg / 60)}:${String(seg % 60).padStart(2, '0')}</div><button type="button" class="btn contorno" id="mais">+15s</button><button type="button" class="btn contorno" id="pular">Pular</button>`}</div>`;
+    const z = () => { treino.fimDescanso = 0; treino.restante = 0; salvaTreino(); desenha(0); clearInterval(tmr); };
+    if (pronto) $('#fechar').onclick = z; else { $('#pular').onclick = z; $('#mais').onclick = () => { treino.fimDescanso += 15000; salvaTreino(); }; }
+  };
+  let pronto = 0;
+  const passo = () => {
+    if (pronto) { if (Date.now() > pronto + 10000) { clearInterval(tmr); desenha(0); } return; }
+    if (!treino.fimDescanso) return desenha(0);
+    const seg = Math.max(0, Math.ceil((treino.fimDescanso - Date.now()) / 1000));
+    if (seg === 0) { vibrar(false); treino.fimDescanso = 0; salvaTreino(); pronto = Date.now(); return desenha(-1); }
+    desenha(seg);
+  };
+  passo(); tmr = setInterval(passo, 250);
+}
+
+/* ---------- resumo ---------- */
+function telaResumo(f) {
+  const min = Math.max(0, Math.round((treino.fim - treino.inicio) / 60000));
+  return `<div class="resumo"><h2>Treino concluído</h2><div class="apagado">${esc(f.nome)}</div><div class="apagado" style="margin-top:16px">Volume</div>
+    <div class="vol">${Math.round(treino.volume).toLocaleString('pt-BR')} kg</div><div class="apagado">${min} min · ${treino.feitas} ${treino.feitas === 1 ? 'série' : 'séries'}</div>
+    <button type="button" class="btn" id="volta" style="margin-top:24px;min-width:240px">Voltar ao início</button></div>`;
+}
+function ligaResumo() { $('#volta').onclick = () => { limpaTreino(); render(); }; }
+
+/* ---------- medidas ---------- */
+function grafico() {
+  const p = db.medidas.filter(m => m.peso != null).sort((a, b) => a.dia - b.dia);
+  if (p.length < 2) return '<div class="apagado">O gráfico aparece com 2 ou mais pesos registrados.</div>';
+  const W = 600, H = 220, m = 28, min = Math.min(...p.map(x => x.peso)), max = Math.max(...p.map(x => x.peso)), dx = p.length - 1, fy = max === min ? 1 : max - min;
+  const pt = (x, i) => [m + (W - 2 * m) * i / dx, H - m - (H - 2 * m) * (x.peso - min) / fy];
+  const pts = p.map(pt);
+  return `<svg class="grafico" viewBox="0 0 ${W} ${H}" role="img" aria-label="Gráfico de peso, de ${fmt(p[0].peso)} a ${fmt(p[p.length - 1].peso)} kg">
+    <polyline fill="none" stroke="#FF5722" stroke-width="3" stroke-linejoin="round" points="${pts.map(q => q.join(',')).join(' ')}"/>
+    ${pts.map(q => `<circle cx="${q[0]}" cy="${q[1]}" r="5" fill="#FF5722"/>`).join('')}
+    <text x="${m}" y="16" fill="#9B9B9B" font-size="14">${fmt(max)} kg</text><text x="${m}" y="${H - 6}" fill="#9B9B9B" font-size="14">${fmt(min)} kg</text></svg>`;
+}
+function telaMedidas() {
+  const ms = db.medidas.slice().sort((a, b) => b.dia - a.dia || b.id - a.id);
+  return `<h2>Medidas</h2><div class="cartao"><div class="linha">${campo('mp', 'Peso (kg)', '', 'inputmode="decimal"')}${campo('mg', 'Gordura (%)', '', 'inputmode="decimal"')}${campo('mc', 'Cintura (cm)', '', 'inputmode="decimal"')}</div>
+    <button type="button" class="btn" id="salvaM">Salvar medidas de hoje</button></div>${grafico()}
+    <ul class="pontos">${ms.map(m => `<li><span class="cresce">${dataBR(m.dia)} — ${[m.peso != null ? fmt(m.peso) + ' kg' : '', m.gordura != null ? fmt(m.gordura) + '%' : '', m.cintura != null ? fmt(m.cintura) + ' cm' : ''].filter(Boolean).join(' · ')}</span><button type="button" class="btn texto" data-exm="${m.id}" aria-label="Apagar medida de ${dataBR(m.dia)}">✕</button></li>`).join('')}</ul>`;
+}
+function ligaMedidas() {
+  $('#salvaM').onclick = () => {
+    const p = num($('#mp').value), g = num($('#mg').value), c = num($('#mc').value);
+    if (p === null && g === null && c === null) return avisar('Informe ao menos uma medida.');
+    if ((p ?? 0) > 500 || (g ?? 0) > 100 || (c ?? 0) > 300) return avisar('Algum valor está fora do normal. Confira.');
+    db.medidas.push({ id: novoId(), dia: hoje(), peso: p, gordura: g, cintura: c }); salva(); render();
+  };
+  document.querySelectorAll('[data-exm]').forEach(b => b.onclick = () => { db.medidas = db.medidas.filter(m => m.id !== +b.dataset.exm); salva(); render(); });
+}
+
+/* ---------- partida ---------- */
+if (!db.fichas.length && !localStorage.getItem('forja')) { salva(); }
+render();
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
